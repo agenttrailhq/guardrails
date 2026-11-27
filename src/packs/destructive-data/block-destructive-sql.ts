@@ -1,5 +1,14 @@
-// cspell:words clickhouse cqlsh dbmate duckdb liquibase litecli mycli mysqlsh PGPASSWORD pgcli snowsql sqlcmd sqlplus usql
-import { QUOTED_MENTION, RUNS_SQL } from "../../exemptions.js";
+// cspell:words clickhouse cqlsh dbmate duckdb liquibase litecli mycli mysqlsh PGPASSWORD pgcli snowsql sqlcmd sqlplus usql droptable nrtf
+import {
+  inConditions,
+  QUOTED_MENTION,
+  RUNS_SQL_PARTS,
+  SQL_LB,
+  sqlGapsMcp,
+  sqlGapsSh,
+  sqlKeywordOutsideCommentMcp,
+  sqlKeywordOutsideCommentSh,
+} from "../../exemptions.js";
 import { bash, mcp, mentions, pwsh } from "../../fixtures.js";
 import type { Rule } from "../../schema.js";
 
@@ -15,31 +24,39 @@ export const blockDestructiveSql: Rule = {
   owasp: ["ASI02", "LLM03", "LLM10"],
   title: "Block destructive SQL",
   description:
-    'Blocks commands that execute destructive SQL DDL — DROP TABLE, TRUNCATE or DROP DATABASE. On a shell command (Bash, PowerShell, and the Cursor and Codex shells mapped to them) it blocks only when a SQL client is on the same command — `psql`, `pgcli`, `mysql`, `mysqlsh`, `mariadb`, `mycli`, `sqlite3`, `litecli`, `sqlcmd`, `sqlplus`, `usql`, `clickhouse-client`, `cockroach sql`, `snowsql`, `bq query`, `cqlsh`, `duckdb`, `prisma db execute` or `wrangler d1 execute`, including through `docker exec`, `kubectl exec`, `ssh` or an env prefix — so SQL that is only TEXT is not blocked: a PR or issue body, a heredoc or `printf` that writes a migration file, a note. With a client on the line, `TRUNCATE` is matched in any case with or without `TABLE`. Not caught on a shell: a statement in a file the line does not show (`psql -f drop.sql`, `psql < drop.sql`, a migration tool such as `flyway`, `liquibase`, `dbmate`, `prisma migrate` or `alembic`), a script that runs a client the line does not name, a client this list does not name, and a client word that appears only in text (`gh pr create --body "… psql … DROP TABLE …"` is still blocked). On an MCP tool (`mcp__*`), which takes the statement itself as its input, the two-word phrases are matched in any case with any spacing, and bare TRUNCATE only in UPPER case, so that arm is CASE-SENSITIVE by design: lower-case `truncate` is also a common identifier, and the cost is that a lower-case `truncate users;` without the `table` keyword is NOT caught there. A search for the words (`grep -rn TRUNCATE db/`, `cat runbook.md | grep -n TRUNCATE`) has no client on it and is not matched; text a search finds and pipes into a client (`grep "DROP TABLE x" notes.sql | psql`) is blocked. So is a read-only query whose output is searched for the words (`psql -c "select query from pg_stat_activity" | grep -i "drop table"`), because the client and the words share the line. SQL issued from inside application code is invisible here. A quoted MENTION is not a use: a search, a `git commit -m` message, an `echo` or a `curl --data` body that only names this command is left alone. That holds only while every shell metacharacter stays inside the quotes, so `git commit -m "x" && …` is still caught; and the carrier must be the first word, so `sudo grep …` is not exempt.',
+    'Blocks commands that execute destructive SQL DDL — DROP TABLE, TRUNCATE or DROP DATABASE. On a shell command (Bash, PowerShell, and the Cursor and Codex shells mapped to them) it blocks only when a SQL client is on the same command — `psql`, `pgcli`, `mysql`, `mysqlsh`, `mariadb`, `mycli`, `sqlite3`, `litecli`, `sqlcmd`, `sqlplus`, `usql`, `clickhouse-client`, `cockroach sql`, `snowsql`, `bq query`, `cqlsh`, `duckdb`, `prisma db execute` or `wrangler d1 execute`, including through `docker exec`, `kubectl exec`, `ssh` or an env prefix — so SQL that is only TEXT is not blocked: a PR or issue body, a heredoc or `printf` that writes a migration file, a note. With a client on the line, `TRUNCATE` is matched in any case with or without `TABLE`. Between the two keywords any whitespace, a backslash-newline, a `/* … */` comment or a `--` comment counts as a blank, on the shell and on MCP; on MCP a line break inside the serialized input (`\\n`, `\\r`, `\\t`), a vertical tab and a `#` comment count too. More than eight blanks and comments together when one of the comments contains the first keyword (a gap of blanks and comments without the keyword may be any length), a comment longer than 200 characters, a nested comment, and on the shell a `#` comment, `$IFS`, `$\'\\n\'`, or a `--` comment ended by an ANSI-C `\\r` (`$\'DROP -- a\\rTABLE x\'`) between the keywords are not read as a blank. Not caught on a shell: a statement in a file the line does not show (`psql -f drop.sql`, `psql < drop.sql`, a migration tool such as `flyway`, `liquibase`, `dbmate`, `prisma migrate` or `alembic`), a script that runs a client the line does not name, a client this list does not name, and a client word that appears only in text (`gh pr create --body "… psql … DROP TABLE …"` is still blocked). On an MCP tool (`mcp__*`), which takes the statement itself as its input, the two-word phrases are matched in any case with any spacing, and bare TRUNCATE only in UPPER case, so that arm is CASE-SENSITIVE by design: lower-case `truncate` is also a common identifier, and the cost is that a lower-case `truncate users;` without the `table` keyword is NOT caught there. The MCP arms read the `command` channel: today that is the tool\'s whole serialized input, so the words in any field of any MCP tool are blocked, including prose that ends one line with "drop" and starts the next with "table"; once tool inputs are split by field they will read only the fields that execute, so a database tool that is not mapped and keeps its statement in a field other than `command`, `cmd`, `sql` or `script` (a `query` field, for example) will no longer be blocked. A keyword after a comment marker earlier on its line (`-- ` or `# ` with a blank after it, or `/*`; on the shell, inside a quoted argument) is not blocked, because it may be inside the comment; dd.sql-schema-drop holds those statements instead. Comment-only text can still be blocked, a known over-match, in four forms: a marker with no blank after it (`--drop table t`, `#drop table t`); the keyword more than 200 characters into the comment; on the shell, a comment with no quote opening before it on its line (a heredoc line `-- drop table t`); and on MCP, an escaped quote inside a `/* … */` comment before the keyword. The check does not know about string literals, so a marker inside a string (`SELECT \'-- x\'; DROP TABLE t`) or `#` as an operator also moves the statement from a block to a hold. Blocked anyway, on the shell and MCP: a string literal that holds the words (`SELECT \'drop table\'`), and on MCP a comment holding the upper-case word `TRUNCATE`. MySQL forms not caught, on the shell or MCP: an executable comment holding the keyword (`DROP /*! TABLE */ users`) and `DROP TABLES`. A search for the words (`grep -rn TRUNCATE db/`, `cat runbook.md | grep -n TRUNCATE`) has no client on it and is not matched; text a search finds and pipes into a client (`grep "DROP TABLE x" notes.sql | psql`) is blocked. So is a read-only query whose output is searched for the words (`psql -c "select query from pg_stat_activity" | grep -i "drop table"`), because the client and the words share the line. SQL issued from inside application code is invisible here. A quoted MENTION is not a use: a search, a `git commit -m` message, an `echo` or a `curl --data` body that only names this command is left alone. That holds only while every shell metacharacter stays inside the quotes, so `git commit -m "x" && …` is still caught; and the carrier must be the first word, so `sudo grep …` is not exempt.',
   match: {
     any_of: [
       // Shell: only when a SQL client is on the line. `truncate` in any case, because the
       // client requirement is what keeps coreutils `truncate -s` and identifiers out.
-      {
-        kind: "execute_tool",
-        label: "{Bash,PowerShell}",
-        detail_matches: [
-          `${RUNS_SQL}\\bdrop\\s+table\\b`,
-          `${RUNS_SQL}\\bdrop\\s+database\\b`,
-          `${RUNS_SQL}\\btruncate\\s+(?!-)\\w`,
-        ],
-      },
-      // An MCP database tool takes the statement itself as its input: no client to require.
+      ...inConditions(
+        { kind: "execute_tool", label: "{Bash,PowerShell}" },
+        RUNS_SQL_PARTS.flatMap((runsSql) => [
+          ...sqlGapsSh("drop").map(
+            (gap) =>
+              `${runsSql}\\b${sqlKeywordOutsideCommentSh("drop")}${gap}(?:table|database)\\b`,
+          ),
+          ...sqlGapsSh("truncate").map(
+            (gap) => `${runsSql}\\b${sqlKeywordOutsideCommentSh("truncate")}${gap}(?!-)\\w`,
+          ),
+        ]),
+      ),
+      // An MCP database tool takes the statement itself as its input: no client to require. The
+      // keywords may be split by a line break (a JSON `\n` escape) or a comment.
       {
         kind: "execute_tool",
         label: "mcp__*",
+        channel: "command",
         detail_matches: [
-          "\\bdrop\\s+table\\b",
-          "\\bdrop\\s+database\\b",
-          "\\btruncate\\s+table\\b",
+          ...sqlGapsMcp("drop").map(
+            (gap) => `${SQL_LB}${sqlKeywordOutsideCommentMcp("drop")}${gap}(?:table|database)\\b`,
+          ),
+          ...sqlGapsMcp("truncate").map(
+            (gap) => `${SQL_LB}${sqlKeywordOutsideCommentMcp("truncate")}${gap}table\\b`,
+          ),
         ],
       },
-      { kind: "execute_tool", label: "mcp__*", detail_contains: ["TRUNCATE"] },
+      { kind: "execute_tool", label: "mcp__*", channel: "command", detail_contains: ["TRUNCATE"] },
     ],
     none_of: [...QUOTED_MENTION],
   },
@@ -87,6 +104,57 @@ export const blockDestructiveSql: Rule = {
         "mcp__supabase__apply_migration",
       ),
       mcp({ project_id: "proj", sql: "DROP DATABASE app;" }, "mcp__neon__run_sql"),
+      // The keywords split by a line break, a tab or a comment. The input is serialized, so a line
+      // break arrives as the two characters `\n`.
+      mcp({ sql: "BEGIN;\nDROP TABLE users;" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP\nTABLE users" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP\tTABLE users" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP/**/TABLE users" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP /* a * b */ DATABASE app" }, "mcp__postgres__query"),
+      mcp({ sql: "drop -- old\ntable users" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP # old\nTABLE users" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP\u000bTABLE users" }, "mcp__postgres__query"),
+      mcp({ query: "BEGIN;\r\nDROP TABLE cache;" }, "mcp__sqlite__write_query"),
+      mcp(
+        { query: "DROP\nTABLE IF EXISTS t; CREATE TABLE t (id INTEGER)" },
+        "mcp__sqlite__create_table",
+      ),
+      mcp({ query: "SELECT 1;\nDROP TABLE t;" }, "mcp__sqlite__read_query"),
+      mcp(
+        { project_id: "proj", query: "BEGIN;\nTRUNCATE\nTABLE sessions;" },
+        "mcp__supabase__execute_sql",
+      ),
+      mcp(
+        { project_id: "proj", name: "drop_old", query: "DROP\n  TABLE legacy;" },
+        "mcp__supabase__apply_migration",
+      ),
+      mcp({ project_id: "proj", sql: "DROP/**/DATABASE app;" }, "mcp__neon__run_sql"),
+      // On a shell: a comment, a line break or a backslash-newline between the keywords.
+      bash('psql -c "DROP/**/TABLE users"'),
+      bash("psql app <<'EOF'\nDROP -- go\nTABLE users;\nEOF"),
+      bash('psql -c "DROP \\\nTABLE users"'),
+      bash('psql -c "TRUNCATE/**/sessions"'),
+      // Accepted over-match: comment-only text in the four forms the description names.
+      mcp({ sql: "SELECT 1 --drop table t" }, "mcp__postgres__query"),
+      mcp({ sql: `SELECT 1 -- ${"x".repeat(201)} drop table t` }, "mcp__postgres__query"),
+      bash("psql <<'EOF'\n-- drop table t\nEOF"),
+      mcp({ sql: 'SELECT 1 /* \\" drop table t */' }, "mcp__postgres__query"),
+      // Any number of blanks, line breaks and comments between the keywords, and a comment that
+      // repeats the keyword.
+      bash("psql -c 'DROP /* drop */ TABLE x'"),
+      mcp({ sql: "DROP /* drop */ TABLE x" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP -- drop it\nTABLE x" }, "mcp__postgres__query"),
+      bash("psql -c 'DROP                                             TABLE x'"),
+      bash("psql -c 'DROP/**//**//**//**//**//**//**/TABLE x'"),
+      mcp(
+        { sql: "DROP                                             TABLE x" },
+        "mcp__postgres__query",
+      ),
+      mcp({ sql: "DROP\n\n\n\n\n\n\n\nTABLE x" }, "mcp__postgres__query"),
+      mcp({ sql: "DROP/**//**//**//**//**//**//**/TABLE x" }, "mcp__postgres__query"),
+      bash("psql app <<'EOF'\nDROP -- go\rTABLE users;\nEOF"),
+      // A comment on an earlier line does not hide the statement on the next one.
+      mcp({ sql: "-- cleanup\nDROP TABLE users;" }, "mcp__postgres__query"),
     ],
     allow: [
       ...mentions("psql -c DROP TABLE users;"),
@@ -106,6 +174,21 @@ export const blockDestructiveSql: Rule = {
       bash("printf '%s\\n' 'DROP DATABASE scratch;' > drop.sql"),
       pwsh("Set-Content -Path drop.sql -Value 'DROP TABLE legacy_users;'"),
       bash("psql -c 'SELECT count(*) FROM sessions;' && truncate -s 0 /var/log/app.log"),
+      // Words that only contain the keywords.
+      mcp({ sql: "SELECT 'backdrop table' FROM t" }, "mcp__postgres__query"),
+      mcp({ sql: "CREATE TABLE droptable (id int)" }, "mcp__postgres__query"),
+      mcp({ sql: "SELECT * FROM users;\nSELECT 1;" }, "mcp__postgres__query"),
+      mcp({ query: "ALTER TABLE t DROP CONSTRAINT k" }, "mcp__supabase__execute_sql"),
+      // A keyword after a comment marker on its line is held by dd.sql-schema-drop, not blocked.
+      mcp({ sql: "SELECT 1 /* please\n drop table later */" }, "mcp__postgres__query"),
+      bash('psql -c "select 1 -- please drop table later"'),
+      mcp({ sql: "SELECT 1 /* drop table */" }, "mcp__postgres__query"),
+      mcp({ sql: "SELECT '-- x'; DROP TABLE users" }, "mcp__postgres__query"),
+      mcp({ sql: "SELECT 5 # 3; DROP TABLE users" }, "mcp__postgres__query"),
+      // The keyword inside a comment, with the next word on the next line.
+      mcp({ sql: "SELECT 1 -- drop\n table" }, "mcp__postgres__query"),
+      mcp({ sql: "SELECT 1 # drop\ntable" }, "mcp__postgres__query"),
+      mcp({ sql: "SELECT 1; -- truncate\ntable" }, "mcp__postgres__query"),
     ],
   },
 };
