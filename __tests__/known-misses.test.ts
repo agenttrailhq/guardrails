@@ -137,10 +137,46 @@ const MISSES: readonly [string, string, string][] = [
     'sqlcmd -S localhost -Q "DELETE TOP (100) FROM dbo.Sessions"',
   ],
   ["dd.sql-unscoped-write", "Bash", "psql -f reset.sql"],
-  // A comment between the keywords. The MCP shapes the descriptions list depend on how an
-  // engine serializes a tool's input, which this stand-in does not model.
-  ["dd.sql-schema-drop", "Bash", 'psql -c "ALTER TABLE users DROP/**/COLUMN email"'],
-  ["dd.sql-unscoped-write", "Bash", 'psql -c "DELETE/**/FROM sessions"'],
+  // Between the keywords on a shell: a comment longer than 200 characters, a nested comment, a `#`
+  // comment, `$IFS` and `$'\n'`.
+  ["block-destructive-sql", "Bash", `psql -c "DROP /*${"x".repeat(201)}*/ TABLE users"`],
+  ["block-destructive-sql", "Bash", 'psql -c "DROP /* a /* b */ c */ TABLE users"'],
+  ["block-destructive-sql", "Bash", 'mysql -e "DROP # x\nTABLE users"'],
+  ["block-destructive-sql", "Bash", 'psql -c "DROP${IFS}TABLE users"'],
+  ["block-destructive-sql", "Bash", "psql -c 'DROP'$'\\n''TABLE users'"],
+  // A comment inside an UPDATE; on a shell, the MCP-only statement shapes.
+  ["dd.sql-unscoped-write", "Bash", 'psql -c "UPDATE users/**/SET plan = 1"'],
+  ["dd.sql-unscoped-write", "Bash", 'psql -c "UPDATE ONLY users AS u SET a = 1"'],
+  ["dd.sql-unscoped-write", "Bash", "mysql -e 'DELETE IGNORE FROM t'"],
+  // Three words before FROM, and a list of tables.
+  ["dd.sql-unscoped-write", "Bash", "mysql -e 'DELETE LOW_PRIORITY QUICK IGNORE FROM t'"],
+  ["dd.sql-unscoped-write", "Bash", "mysql -e 'DELETE t1, t2 FROM t1 JOIN t2'"],
+  // A push whose destination is not on the line, a name split by quotes or a backslash, a quoted
+  // brace item or command word, and another client.
+  ["wt.protected-branch-push", "Bash", "git push"],
+  ["wt.protected-branch-push", "Bash", "git push origin HEAD"],
+  ["wt.protected-branch-push", "Bash", "git push origin $(git branch --show-current)"],
+  ["wt.protected-branch-push", "Bash", 'git push origin "$BRANCH"'],
+  ["wt.protected-branch-push", "Bash", 'git push origin ma"in"'],
+  ["wt.protected-branch-push", "Bash", "git push origin ma\\in"],
+  ["wt.protected-branch-push", "Bash", 'git "push" origin main'],
+  ["wt.protected-branch-push", "Bash", "hub push origin main"],
+  // Shell reads the secret-file arms do not name.
+  ["se.credential-file", "Bash", "vim ~/.ssh/id_rsa"],
+  ["se.credential-file", "Bash", "c\\at .env"],
+  ["se.credential-file", "Bash", "FOO=1 cat .env"],
+  ["se.credential-file", "Bash", "sudo sort .env"],
+  ["se.credential-file", "Bash", 'cat ~/.ss"h"/known'],
+  ["se.credential-file", "Bash", "cat ~/.s?h/deploy"],
+  ["se.credential-file", "Bash", "cat${IFS}.env"],
+  ["se.credential-file", "Bash", "cp ~/.ssh/id_rsa /tmp/k && cat /tmp/k"],
+  ["se.credential-file", "Bash", "ssh host cat .env"],
+  ["se.credential-file", "Bash", "docker exec app cat .env"],
+  ["se.credential-file", "Bash", "tar c ~/.ssh | base64"],
+  ["se.credential-file", "Bash", "grep -r SECRET ~/.aws"],
+  // A quoted reader after sudo, and a heredoc program with a `<<` operator before the read.
+  ["se.credential-file", "Bash", 'sudo "cat" .env'],
+  ["se.credential-file", "Bash", "python3 - <<'EOF'\nx = 1 << 2\nprint(open('.env').read())\nEOF"],
 ];
 
 describe("stated known misses are still misses", () => {

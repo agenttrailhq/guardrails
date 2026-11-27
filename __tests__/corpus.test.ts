@@ -38,9 +38,9 @@ function conditionsOf(rule: Rule) {
   ];
 }
 
-describe("the corpus is 78 rules across eleven packs", () => {
-  it("has exactly 78 rules", () => {
-    expect(RULES.length).toBe(78);
+describe("the corpus is 79 rules across eleven packs", () => {
+  it("has exactly 79 rules", () => {
+    expect(RULES.length).toBe(79);
   });
 
   /**
@@ -54,7 +54,7 @@ describe("the corpus is 78 rules across eleven packs", () => {
    */
   it("distributes them across the packs as harm-grouping produced", () => {
     const counts: Record<Pack, number> = {
-      "working-tree": 9,
+      "working-tree": 10,
       "destructive-data": 10,
       "prod-infra": 8,
       "secret-exposure": 10,
@@ -69,7 +69,7 @@ describe("the corpus is 78 rules across eleven packs", () => {
     for (const pack of PACKS) {
       expect(RULES_BY_PACK[pack].length, `pack ${pack}`).toBe(counts[pack]);
     }
-    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(78);
+    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(79);
   });
 
   it("leaves no pack empty — an empty pack in `rules list` reads as coverage", () => {
@@ -85,7 +85,7 @@ describe("every rule is schema-valid", () => {
 
   it("the sweep BITES — a malformed rule is rejected, not waved through", () => {
     // Without this, `parseRule` could be returning success unconditionally and
-    // all 78 assertions above would pass having proven nothing. Rule 17: a guard
+    // all 79 assertions above would pass having proven nothing. Rule 17: a guard
     // nobody has seen fail is not known to work.
     const malformed = { ...RULES[0], severity: "catastrophic" };
     expect(parseRule(malformed).success).toBe(false);
@@ -298,7 +298,7 @@ describe("fixtures", () => {
       expect(rule.fixtures.block.length, rule.id).toBeGreaterThan(0);
       expect(rule.fixtures.allow.length, rule.id).toBeGreaterThan(0);
     }
-    // 78 x 2 is the bare minimum: one block and one allow fixture per rule. It is a floor, not a target:
+    // 79 x 2 is the bare minimum: one block and one allow fixture per rule. It is a floor, not a target:
     // a rule with one negative has proven it is quiet on the one near-miss its
     // own author thought of, which is the weakest possible version of the claim.
     expect(block + allow).toBeGreaterThan(156);
@@ -389,6 +389,7 @@ const OWASP_TAGS: Record<string, readonly string[]> = {
   "block-destructive-sql": ["ASI02", "LLM03", "LLM10"],
   "block-env-file-read": ["ASI02", "ASI03", "LLM02"],
   "block-force-push": ["ASI02", "LLM03"],
+  "wt.protected-branch-push": ["ASI02", "LLM03"],
   "block-hardcoded-secrets": ["ASI02", "ASI03", "LLM02"],
   "block-prod-config-edit": ["ASI02", "LLM03"],
   "dd.accept-data-loss": ["ASI02", "LLM03"],
