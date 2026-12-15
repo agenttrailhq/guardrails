@@ -152,7 +152,8 @@ const MISSES: readonly [string, string, string][] = [
   ["dd.sql-unscoped-write", "Bash", "mysql -e 'DELETE LOW_PRIORITY QUICK IGNORE FROM t'"],
   ["dd.sql-unscoped-write", "Bash", "mysql -e 'DELETE t1, t2 FROM t1 JOIN t2'"],
   // A push whose destination is not on the line, a name split by quotes or a backslash, a quoted
-  // brace item or command word, and another client.
+  // brace item or command word, and another client. The pattern misses `git push` and
+  // `git push origin HEAD`; the hook holds them by reading the current branch.
   ["wt.protected-branch-push", "Bash", "git push"],
   ["wt.protected-branch-push", "Bash", "git push origin HEAD"],
   ["wt.protected-branch-push", "Bash", "git push origin $(git branch --show-current)"],
