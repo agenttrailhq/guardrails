@@ -130,6 +130,7 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     "block-force-push",
     // The temp-folder delete exemption, the tunnel command position and the SQL client lookahead.
     "ti.test-file-delete",
+    "ti.test-skip-marker",
     "ex.tunnel-expose",
     "block-destructive-sql",
     // Quoted and escaped spellings, the hook and self-config shapes, and the decode pipes.

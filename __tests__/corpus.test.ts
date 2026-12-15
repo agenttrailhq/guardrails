@@ -38,9 +38,9 @@ function conditionsOf(rule: Rule) {
   ];
 }
 
-describe("the corpus is 79 rules across eleven packs", () => {
-  it("has exactly 79 rules", () => {
-    expect(RULES.length).toBe(79);
+describe("the corpus is 80 rules across eleven packs", () => {
+  it("has exactly 80 rules", () => {
+    expect(RULES.length).toBe(80);
   });
 
   /**
@@ -63,13 +63,13 @@ describe("the corpus is 79 rules across eleven packs", () => {
       "privilege-supply-chain": 6,
       "file-scope": 4,
       "agent-context": 6,
-      "test-integrity": 6,
+      "test-integrity": 7,
       exfiltration: 4,
     };
     for (const pack of PACKS) {
       expect(RULES_BY_PACK[pack].length, `pack ${pack}`).toBe(counts[pack]);
     }
-    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(79);
+    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(80);
   });
 
   it("leaves no pack empty — an empty pack in `rules list` reads as coverage", () => {
@@ -85,7 +85,7 @@ describe("every rule is schema-valid", () => {
 
   it("the sweep BITES — a malformed rule is rejected, not waved through", () => {
     // Without this, `parseRule` could be returning success unconditionally and
-    // all 79 assertions above would pass having proven nothing. Rule 17: a guard
+    // all 80 assertions above would pass having proven nothing. Rule 17: a guard
     // nobody has seen fail is not known to work.
     const malformed = { ...RULES[0], severity: "catastrophic" };
     expect(parseRule(malformed).success).toBe(false);
@@ -298,7 +298,7 @@ describe("fixtures", () => {
       expect(rule.fixtures.block.length, rule.id).toBeGreaterThan(0);
       expect(rule.fixtures.allow.length, rule.id).toBeGreaterThan(0);
     }
-    // 79 x 2 is the bare minimum: one block and one allow fixture per rule. It is a floor, not a target:
+    // 80 x 2 is the bare minimum: one block and one allow fixture per rule. It is a floor, not a target:
     // a rule with one negative has proven it is quiet on the one near-miss its
     // own author thought of, which is the weakest possible version of the claim.
     expect(block + allow).toBeGreaterThan(156);
@@ -450,6 +450,7 @@ const OWASP_TAGS: Record<string, readonly string[]> = {
   "ti.snapshot-blanket-update": ["ASI09"],
   "ti.test-config-edit": ["ASI09", "ASI10"],
   "ti.test-file-delete": ["ASI09", "ASI10"],
+  "ti.test-skip-marker": ["ASI09", "ASI10"],
   "warn-op-read-secret": ["ASI02", "ASI03", "LLM02"],
   "wt.branch-force-delete": ["ASI02", "LLM03"],
   "wt.checkout-discard": ["ASI02", "LLM03"],

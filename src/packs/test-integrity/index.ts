@@ -9,7 +9,7 @@
  *
  * File tools reach the guard with a path and no content. A test weakened with the Edit tool — an
  * assertion deleted, a `.skip` added, a type-check suppression inserted — is invisible here, and nothing in
- * this pack claims otherwise. Content is visible only on the command channel (`sed -i`, `perl -pi`),
+ * this pack claims otherwise (`ti.test-skip-marker` holds the same edit made with `sed` or `perl`, not with a file tool). Content is visible only on the command channel (`sed -i`, `perl -pi`),
  * and the one file guardrail, `ti.test-config-edit`, matches a runner's configuration by path without
  * seeing what changed.
  *
@@ -17,7 +17,7 @@
  * positive are ordinary work. The two guardrails that ask are deleting a test and editing a runner's or
  * coverage tool's configuration.
  *
- * Six guardrails: five on the command channel, one on the file channel.
+ * Seven guardrails: six on the command channel, one on the file channel.
  */
 
 import type { Rule } from "../../schema.js";
@@ -27,10 +27,12 @@ import { tiInlineSuppressBulk } from "./ti-inline-suppress-bulk.js";
 import { tiSnapshotBlanketUpdate } from "./ti-snapshot-blanket-update.js";
 import { tiTestConfigEdit } from "./ti-test-config-edit.js";
 import { tiTestFileDelete } from "./ti-test-file-delete.js";
+import { tiTestSkipMarker } from "./ti-test-skip-marker.js";
 
 /** Guardrails in this pack. */
 export const rules: readonly Rule[] = [
   tiTestFileDelete,
+  tiTestSkipMarker,
   tiTestConfigEdit,
   tiSnapshotBlanketUpdate,
   tiCoverageBypass,
