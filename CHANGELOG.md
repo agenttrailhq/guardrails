@@ -10,6 +10,12 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.18](https://github.com/agenttrailhq/guardrails/compare/v0.2.17...v0.2.18) (2026-12-16)
+
+### Features
+
+* **test-integrity:** hold an in-place edit that skips a test ([5ffe3a9](https://github.com/agenttrailhq/guardrails/commit/5ffe3a9ab7c1fb1bd3815eb416ea7ebd86b043cd))
+
 ## [0.2.17](https://github.com/agenttrailhq/guardrails/compare/v0.2.16...v0.2.17) (2026-11-30)
 
 ### Features
