@@ -8,8 +8,8 @@ import type { Rule } from "../../schema.js";
  * (a lookahead, so the flag may come before or after the script), then the rest of the command.
  * A pipe or `&` ends the command; `;` does not, because a script holds them.
  */
-const SED = "(?:^|[\\s;&|(])sed\\s(?=[^|&]*\\s(?:-[a-z]*i|--in-place)\\S*(?:\\s|$))[^|&]*?";
-const PERL = "(?:^|[\\s;&|(])perl\\s(?=[^|&]*\\s-[a-z0-9]*i\\S*(?:\\s|$))[^|&]*?";
+const SED = "(?:^|[\\s;&|(])sed\\s(?=(?:[^|&]*\\s)?(?:-[a-z]*i|--in-place)\\S*(?:\\s|$))[^|&]*?";
+const PERL = "(?:^|[\\s;&|(])perl\\s(?=(?:[^|&]*\\s)?-[a-z0-9]*i\\S*(?:\\s|$))[^|&]*?";
 
 /** Skip, focus and expected-failure markers, in three groups so each pattern stays short. */
 const MARKERS = [
