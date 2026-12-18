@@ -394,9 +394,10 @@ const SHELL_TEMP_ROOT =
  * expansion or glob (`* ? [ ] { }`), because each of those can turn the text into a path the
  * pattern did not see (`{..,x}` expands to `..`, `.\.` is `..`, `.[.]` globs to `..`). No comma
  * either: a shell that runs PowerShell, which an MCP server may, reads `/tmp/a,/Users` as two
- * paths.
+ * paths. Nor U+0085, which PowerShell reads as a blank and `\s` does not cover. (The Windows
+ * segment below takes only letters, digits, `.`, `_` and `-`.)
  */
-const SHELL_TEMP_SEG = "[^\\s/\\\\;&|<>`$'\",(){}\\[\\]?*!\\x00]{1,99}";
+const SHELL_TEMP_SEG = "[^\\s\\u0085/\\\\;&|<>`$'\",(){}\\[\\]?*!\\x00]{1,99}";
 
 /** One shell target: no `..` anywhere in it, a root, then at least one segment. */
 const SHELL_TEMP_TARGET = `(?!\\S*\\.\\.)${SHELL_TEMP_ROOT}(?:/${SHELL_TEMP_SEG}){1,24}/?`;
