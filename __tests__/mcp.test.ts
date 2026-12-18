@@ -196,7 +196,7 @@ describe("the generated message fixtures", () => {
   );
 
   it("cover every guardrail labelled for the shells and MCP, one per command block fixture", () => {
-    expect(shellAndMcp.length).toBe(63);
+    expect(shellAndMcp.length).toBe(62);
     for (const rule of shellAndMcp) {
       const commands = new Set(
         rule.fixtures.block.flatMap((fixture) =>
@@ -209,9 +209,9 @@ describe("the generated message fixtures", () => {
     }
   });
 
-  it("total 1,263, through the chat tool unless a guardrail reads only other MCP tools", () => {
+  it("total 1,269, through the chat tool unless a guardrail reads only other MCP tools", () => {
     const all = RULES.flatMap(messages);
-    expect(all.length).toBe(1263);
+    expect(all.length).toBe(1269);
     const others = RULES.filter((rule) => messages(rule).some((f) => f.tool !== MESSAGE_TOOL));
     expect(others.map((rule) => rule.id)).toEqual(["dd.sql-unscoped-write"]);
     expect(messages(others[0]!).every((f) => f.tool === "mcp__chat__query")).toBe(true);

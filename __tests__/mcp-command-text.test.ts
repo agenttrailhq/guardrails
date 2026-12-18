@@ -77,6 +77,15 @@ describe("a whole input", () => {
     );
   });
 
+  it("maps a tool name in any case", () => {
+    expect(mcpCommandText("mcp__pg__EXECUTE_SQL", json({ query: "DROP TABLE t;" }))).toBe(
+      "DROP TABLE t;",
+    );
+    expect(mcpCommandText("MCP__my__db__Write_Query", json({ query: "DROP TABLE t;" }))).toBe(
+      "DROP TABLE t;",
+    );
+  });
+
   it("maps by the tool segment, under any server name, with Object members not mapped", () => {
     expect(mcpCommandText("mcp__cursor__query", json({ sql: "x" }))).toBe("x");
     expect(mcpCommandText("mcp__a__b__query", json({ command: "y" }))).toBe("y");
@@ -127,19 +136,16 @@ describe("an input capped in the middle", () => {
 });
 
 describe("an input cut at the end, which does not parse", () => {
-  it("reads a field complete before the end, on a mapped and an unmapped tool", () => {
-    const cut = capHead(json({ command: "rm -rf $DIR", env: pad(9000) }));
-    expect(mcpCommandText(START, cut)).toBe("rm -rf $DIR");
-    expect(mcpCommandText(RUN, cut)).toBe("rm -rf $DIR");
-  });
-
-  it("reads the whole text on every tool when the text ends inside a field", () => {
-    const cut = capHead(json({ command: `rm -rf / ${pad(9000)}` }));
-    expect(mcpCommandText(RUN, cut)).toBe(cut);
-    expect(mcpCommandText(START, cut)).toBe(cut);
-    expect(mcpCommandText(RUN, capHead(json({ message: `rm -rf / ${pad(9000)}` })))).toBe(
-      undefined,
-    );
+  it("is read whole on every tool, wherever the cut falls", () => {
+    for (const whole of [
+      json({ command: "rm -rf $DIR", env: pad(9000) }),
+      json({ command: `rm -rf / ${pad(9000)}` }),
+      json({ note: pad(9000), command: "ls" }),
+      json({ meta: { command: "rm -rf /" }, message: pad(9000) }),
+    ]) {
+      const cut = capHead(whole);
+      for (const tool of [RUN, START, PG]) expect(mcpCommandText(tool, cut)).toBe(cut);
+    }
   });
 
   it("does not read a quoted mention the cut left open as one", () => {
@@ -149,75 +155,28 @@ describe("an input cut at the end, which does not parse", () => {
     expect(mcpCommandText(RUN, cut)).toBe(cut);
   });
 
-  it("reads the whole text on a mapped tool with no field before the end", () => {
-    const cut = capHead(json({ note: pad(9000), command: "ls" }));
-    expect(mcpCommandText(START, cut)).toBe(cut);
-    expect(mcpCommandText(RUN, cut)).toBe(undefined);
-  });
-
-  it("reads the whole text when a complete field and the cut one both hold text", () => {
-    const cut = capHead(json({ command: "ls", script: `rm -rf / ${pad(9000)}` }));
-    expect(mcpCommandText(RUN, cut)).toBe(cut);
-    expect(mcpCommandText(RUN, '{"command":"one","command":"rm -rf /')).toBe(
-      '{"command":"one","command":"rm -rf /',
+  it("does not read one complete field as the only one when the cut drops the next", () => {
+    const whole = json({ command: "rm -rf /tmp/a", cmd: "rm -rf /home" });
+    for (let at = 26; at <= 33; at++) {
+      const cut = whole.slice(0, at);
+      expect(mcpCommandText(RUN, cut), cut).toBe(cut);
+    }
+    const padded = capHead(
+      json({ command: "rm -rf /tmp/a", note: pad(9000), cmd: "rm -rf /home" }),
     );
+    expect(mcpCommandText(RUN, padded)).toBe(padded);
   });
 
-  it("does not read a nested command key as one", () => {
-    const cut = capHead(json({ meta: { command: "rm -rf /" }, message: pad(9000) }));
-    expect(mcpCommandText(RUN, cut)).toBe(undefined);
-  });
-
-  it("decodes an escaped newline inside a destructive statement", () => {
-    const cut = capHead(json({ sql: "BEGIN;\nDROP TABLE users;", note: pad(9000) }));
-    expect(cut).toContain("BEGIN;\\nDROP");
-    expect(mcpCommandText(PG, cut)).toBe("BEGIN;\nDROP TABLE users;");
-  });
-
-  it("decodes \\u escapes in values and keys, as JSON.parse does", () => {
-    const vt = capHead(json({ sql: "DROP\u000bTABLE users", note: pad(9000) }));
-    expect(vt).toContain("DROP\\u000bTABLE");
-    expect(mcpCommandText(PG, vt)).toBe("DROP\u000bTABLE users");
-
-    const letter = `{"sql":"DR\\u004FP TABLE users","note":"${pad(9000)}"`;
-    expect(mcpCommandText(PG, letter)).toBe("DROP TABLE users");
-    const key = `{"s\\u0071l":"DROP TABLE users","note":"${pad(9000)}"`;
-    expect(mcpCommandText(PG, key)).toBe("DROP TABLE users");
-  });
-
-  it("keeps surrogate pairs and lone surrogates as JSON.parse does", () => {
-    const head = `{"command":"a\\ud83d\\ude00b\\ud800c"`;
-    expect(mcpCommandText(RUN, `${head},"x":"${pad(10)}`)).toBe(
-      (JSON.parse(`${head}}`) as { command: string }).command,
-    );
-  });
-
-  it("decodes escaped quotes and backslashes without ending the string early", () => {
-    const cut = capHead(json({ command: 'echo "a\\" b" \\\\ ; rm -rf /', note: pad(9000) }));
-    expect(mcpCommandText(RUN, cut)).toBe('echo "a\\" b" \\\\ ; rm -rf /');
-  });
-
-  it("keeps the last of a repeated key, as JSON.parse does", () => {
-    const text = `{"command":"one","command":"two","x":"${pad(10)}`;
-    expect(mcpCommandText(RUN, text)).toBe("two");
-    const overwritten = `{"command":"one","command":5,"x":"${pad(10)}`;
-    expect(mcpCommandText(RUN, overwritten)).toBe(undefined);
-  });
-
-  it("stops inside a field at a raw control character or a bad escape, and reads the whole text", () => {
+  it("is read whole when the text breaks: a raw control character, a bad escape, a wrong bracket", () => {
     for (const text of [
-      '{"command":"a\u0001b","x":1',
-      '{"command":"a\\qb","x":1',
-      '{"command":"a\\u12","x":1',
+      '{"command":"a\u0001b","x":1}',
+      '{"command":"a\\qb","x":1}',
+      '{"command":"a\\u12","x":1}',
+      `{"a":{"b":[1}],"command":"rm -rf /","x":"${pad(10)}"}`,
     ]) {
       expect(mcpCommandText(RUN, text)).toBe(text);
+      expect(mcpCommandText(START, text)).toBe(text);
     }
-  });
-
-  it("refuses a bracket that closes the wrong container", () => {
-    const text = `{"a":{"b":[1}],"command":"rm -rf /","x":"${pad(10)}`;
-    expect(mcpCommandText(RUN, text)).toBe(undefined);
-    expect(mcpCommandText(START, text)).toBe(text);
   });
 
   it("is not an object when the text does not open one", () => {
@@ -226,6 +185,56 @@ describe("an input cut at the end, which does not parse", () => {
     );
     expect(mcpCommandText(RUN, "rm -rf /")).toBe(undefined);
     expect(mcpCommandText(RUN, "")).toBe(undefined);
+  });
+});
+
+describe("a closed object followed by more text, which does not parse", () => {
+  /** A whole object with text after it: the scan reads every member, decoded. */
+  const trailing = (value: unknown) => `${json(value)} x`;
+
+  it("reads the field, on a mapped and an unmapped tool", () => {
+    const text = trailing({ command: "rm -rf $DIR", env: pad(10) });
+    expect(mcpCommandText(START, text)).toBe("rm -rf $DIR");
+    expect(mcpCommandText(RUN, text)).toBe("rm -rf $DIR");
+    expect(mcpCommandText(RUN, trailing({ message: "rm -rf /" }))).toBe(undefined);
+    expect(mcpCommandText(START, trailing({ message: "rm -rf /" }))).toBe(
+      trailing({ message: "rm -rf /" }),
+    );
+  });
+
+  it("does not read a nested command key as one", () => {
+    expect(mcpCommandText(RUN, trailing({ meta: { command: "rm -rf /" } }))).toBe(undefined);
+  });
+
+  it("decodes an escaped newline inside a destructive statement", () => {
+    const text = trailing({ sql: "BEGIN;\nDROP TABLE users;", note: pad(10) });
+    expect(text).toContain("BEGIN;\\nDROP");
+    expect(mcpCommandText(PG, text)).toBe("BEGIN;\nDROP TABLE users;");
+  });
+
+  it("decodes \\u escapes in values and keys, as JSON.parse does", () => {
+    const vt = trailing({ sql: "DROP\u000bTABLE users" });
+    expect(vt).toContain("DROP\\u000bTABLE");
+    expect(mcpCommandText(PG, vt)).toBe("DROP\u000bTABLE users");
+    expect(mcpCommandText(PG, '{"sql":"DR\\u004FP TABLE users"} x')).toBe("DROP TABLE users");
+    expect(mcpCommandText(PG, '{"s\\u0071l":"DROP TABLE users"} x')).toBe("DROP TABLE users");
+  });
+
+  it("keeps surrogate pairs and lone surrogates as JSON.parse does", () => {
+    const head = `{"command":"a\\ud83d\\ude00b\\ud800c"}`;
+    expect(mcpCommandText(RUN, `${head} x`)).toBe(
+      (JSON.parse(head) as { command: string }).command,
+    );
+  });
+
+  it("decodes escaped quotes and backslashes without ending the string early", () => {
+    const text = trailing({ command: 'echo "a\\" b" \\\\ ; rm -rf /', note: pad(10) });
+    expect(mcpCommandText(RUN, text)).toBe('echo "a\\" b" \\\\ ; rm -rf /');
+  });
+
+  it("keeps the last of a repeated key, as JSON.parse does", () => {
+    expect(mcpCommandText(RUN, '{"command":"one","command":"two"} x')).toBe("two");
+    expect(mcpCommandText(RUN, '{"command":"one","command":5} x')).toBe(undefined);
   });
 });
 

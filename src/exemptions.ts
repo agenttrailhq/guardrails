@@ -392,9 +392,11 @@ const SHELL_TEMP_ROOT =
  * One path segment on the shell, after a `/`. Never a character the shell expands or treats
  * specially: no variable, quote, substitution, redirection, separator, backslash escape, brace
  * expansion or glob (`* ? [ ] { }`), because each of those can turn the text into a path the
- * pattern did not see (`{..,x}` expands to `..`, `.\.` is `..`, `.[.]` globs to `..`).
+ * pattern did not see (`{..,x}` expands to `..`, `.\.` is `..`, `.[.]` globs to `..`). No comma
+ * either: a shell that runs PowerShell, which an MCP server may, reads `/tmp/a,/Users` as two
+ * paths.
  */
-const SHELL_TEMP_SEG = "[^\\s/\\\\;&|<>`$'\"(){}\\[\\]?*!\\x00]{1,99}";
+const SHELL_TEMP_SEG = "[^\\s/\\\\;&|<>`$'\",(){}\\[\\]?*!\\x00]{1,99}";
 
 /** One shell target: no `..` anywhere in it, a root, then at least one segment. */
 const SHELL_TEMP_TARGET = `(?!\\S*\\.\\.)${SHELL_TEMP_ROOT}(?:/${SHELL_TEMP_SEG}){1,24}/?`;
