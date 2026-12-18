@@ -141,10 +141,10 @@ import type { MatchCondition } from "./schema.js";
  * is referenced rather than copied so the set cannot drift guardrail to guardrail.
  *
  * The label admits a tool; the `command` channel decides which text is read. On an MCP
- * call that is only the fields that execute (`mcpCommandText` in `mcp.ts`): a mapped
- * tool's listed fields, or a `command`, `cmd`, `sql` or `script` field of any other tool.
- * A message, a ticket body or a search query runs nothing, so these guardrails do not
- * read it. The command an MCP tool runs is read like a shell command, the `none_of`
+ * call that is only the fields that execute (`mcpCommandText` in `mcp.ts`): a `command`,
+ * `cmd`, `sql` or `script` field, or a field `MCP_COMMAND_FIELDS` lists for the tool. A call
+ * with two or more of them, or one capped in the middle, is read whole. A message, a ticket
+ * body or a search query runs nothing, so these guardrails do not read it. The command an MCP tool runs is read like a shell command, the `none_of`
  * exemptions included: a quoted mention such as `git commit -m "…"` sent to a terminal
  * server is exempt, as it is in `Bash`.
  *

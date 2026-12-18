@@ -72,16 +72,16 @@ export function mcp(input: Record<string, unknown>, tool = "mcp__server__run"): 
   return { tool, command: JSON.stringify(input) };
 }
 
-/** The tool {@link inMessage} sends through: a chat server's send, which no table maps. */
+/** The tool {@link inMessage} sends through by default: a chat server's send, which no table maps. */
 export const MESSAGE_TOOL = "mcp__chat__send_message";
 
 /**
- * `text` as the body of a message sent through an MCP tool, which runs nothing: `to` and
- * `message` are not command fields, so a condition on the `command` channel reads no text from
- * it and only a `content` condition (a leaked key) can match.
+ * `text` as the body of a message sent through an MCP tool, `tool` by default
+ * {@link MESSAGE_TOOL}. `to` and `message` are not command fields, so a condition on the
+ * `command` channel reads no text from it and only a `content` condition (a leaked key) can match.
  */
-export function inMessage(text: string): Fixture {
-  return mcp({ to: "session-2", message: text }, MESSAGE_TOOL);
+export function inMessage(text: string, tool: string = MESSAGE_TOOL): Fixture {
+  return mcp({ to: "session-2", message: text }, tool);
 }
 
 // ── Quoted-mention near misses ─────────────────────────────────────────────

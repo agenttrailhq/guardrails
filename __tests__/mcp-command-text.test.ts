@@ -1,9 +1,11 @@
+// cspell:words motherduck
 /**
  * `mcpCommandText`: the text a `command` condition reads on an MCP call.
  *
- * Two paths: a whole input is parsed; a capped one is scanned. The scan must read what
- * `JSON.parse` would have read, decoded the same way, or a capped call reaches the rules in a
- * different form from an uncapped one. The property test at the bottom checks that.
+ * Three paths: an input capped in the middle (it holds the cut marker) is read whole; a whole
+ * input is parsed; an input cut at the end, which does not parse, is scanned. The scan must read
+ * what `JSON.parse` would have read, decoded the same way, or a cut call reaches the rules in a
+ * different form from a whole one. The property test at the bottom checks that.
  */
 import { describe, expect, it } from "vitest";
 import { MCP_COMMAND_FIELDS, MCP_CUT_MARKER, mcpCommandText } from "../src/mcp.js";
@@ -23,26 +25,38 @@ function capMiddle(text: string, max = 8192): string {
   return `${text.slice(0, head)}${MCP_CUT_MARKER}${text.slice(text.length - (budget - head))}`;
 }
 
+/** Cap `text` at the end, with no marker, as a client that keeps only the head does. */
+const capHead = (text: string, max = 8192) => text.slice(0, max);
+
 const pad = (n: number) => "x".repeat(n);
 
 describe("a whole input", () => {
-  it("reads a mapped tool's listed fields only", () => {
+  it("reads a mapped tool's listed field, and no other argument", () => {
     expect(mcpCommandText(PG, json({ sql: "DROP TABLE users;", note: "rm -rf /" }))).toBe(
       "DROP TABLE users;",
     );
     expect(mcpCommandText(START, json({ command: "ls", timeout_ms: 5 }))).toBe("ls");
   });
 
-  it("never reads a generic field on a mapped tool", () => {
+  it("reads the generic fields on a mapped tool too, since servers name tools alike", () => {
     expect(mcpCommandText("mcp__sqlite__write_query", json({ command: "rm -rf /" }))).toBe(
-      undefined,
+      "rm -rf /",
+    );
+    expect(mcpCommandText("mcp__postgres__execute_sql", json({ sql: "DROP TABLE users;" }))).toBe(
+      "DROP TABLE users;",
+    );
+    expect(mcpCommandText("mcp__motherduck__query", json({ query: "DROP TABLE users;" }))).toBe(
+      "DROP TABLE users;",
     );
   });
 
-  it("reads the generic fields on an unmapped tool, in table order, joined by a newline", () => {
-    expect(mcpCommandText(RUN, json({ script: "c", sql: "b", cmd: "a2", command: "a1" }))).toBe(
-      "a1\na2\nb\nc",
-    );
+  it("reads the whole input when two or more fields hold text, on any tool", () => {
+    const two = json({ command: 'echo "', script: 'rm -rf / #"' });
+    expect(mcpCommandText(RUN, two)).toBe(two);
+    const mapped = json({ query: "SELECT 1", command: "rm -rf /" });
+    expect(mcpCommandText("mcp__sqlite__write_query", mapped)).toBe(mapped);
+    // An empty or non-string field does not count.
+    expect(mcpCommandText(RUN, json({ command: "ls", cmd: "", script: 5 }))).toBe("ls");
   });
 
   it("has no command text on a message tool", () => {
@@ -71,6 +85,15 @@ describe("a whole input", () => {
     expect(mcpCommandText("mcp__x__hasOwnProperty", json({ command: "z" }))).toBe("z");
   });
 
+  it("reads a mapped tool's fields after a server name holding __ or ending in _", () => {
+    const write = json({ query: "DROP TABLE users;" });
+    expect(mcpCommandText("mcp__pg___write_query", write)).toBe("DROP TABLE users;");
+    expect(mcpCommandText("mcp__my__db__write_query", write)).toBe("DROP TABLE users;");
+    expect(mcpCommandText("mcp__dc___run_process", json({ command_line: "rm -rf /" }))).toBe(
+      "rm -rf /",
+    );
+  });
+
   it("reads a JSON input that is not an object as the whole text only on a mapped tool", () => {
     expect(mcpCommandText(PG, json(["DROP TABLE users;"]))).toBe('["DROP TABLE users;"]');
     expect(mcpCommandText(RUN, json(["rm -rf /"]))).toBe(undefined);
@@ -83,65 +106,69 @@ describe("a whole input", () => {
   });
 });
 
-describe("an input that does not parse", () => {
-  it("reads a field complete before the cut, on a mapped and an unmapped tool", () => {
-    const mapped = capMiddle(json({ command: "rm -rf $DIR", env: pad(9000) }));
-    expect(mcpCommandText(START, mapped)).toBe("rm -rf $DIR");
-    const unmapped = capMiddle(json({ command: "rm -rf $DIR", env: pad(9000) }));
-    expect(mcpCommandText(RUN, unmapped)).toBe("rm -rf $DIR");
-  });
-
-  it("falls back to the whole text on a mapped tool whose field the cut runs through", () => {
-    const cut = capMiddle(json({ command: `echo ${pad(9000)}; rm -rf /` }));
-    expect(mcpCommandText(START, cut)).toBe(cut);
-  });
-
-  it("reads a field after a cut that fell inside another string: the capped text parses", () => {
-    const cut = capMiddle(json({ env: pad(9000), command: "rm -rf /" }));
-    expect(() => JSON.parse(cut)).not.toThrow();
-    expect(mcpCommandText(START, cut)).toBe("rm -rf /");
-    expect(mcpCommandText(RUN, cut)).toBe("rm -rf /");
-  });
-
-  it("falls back to the whole text on a mapped tool with no field before a cut it cannot parse", () => {
-    // The cut lands between members, so the marker is outside any string and nothing parses.
+describe("an input capped in the middle", () => {
+  it("is read whole on every tool, whether or not it still parses", () => {
+    const parses = capMiddle(json({ env: pad(9000), command: "rm -rf /" }));
+    expect(() => JSON.parse(parses)).not.toThrow();
+    const lost = json({ desc: `x${MCP_CUT_MARKER}y; rm -rf /` });
     const members = Object.fromEntries(Array.from({ length: 2000 }, (_, k) => [`k${k}`, k]));
-    const cut = capMiddle(json({ ...members, command: "rm -rf /" }));
-    expect(() => JSON.parse(cut)).toThrow();
+    const broken = capMiddle(json({ ...members, command: "rm -rf /" }));
+    expect(() => JSON.parse(broken)).toThrow();
+    for (const text of [parses, lost, broken]) {
+      for (const tool of [RUN, SEND, PG, START]) expect(mcpCommandText(tool, text)).toBe(text);
+    }
+  });
+
+  it("is read whole when a parsed value joins the head of one field to the tail of another", () => {
+    const cut = capMiddle(json({ a: pad(5000), sql: `${"y".repeat(5000)}; DROP TABLE users;` }));
+    expect(() => JSON.parse(cut)).not.toThrow();
+    expect(mcpCommandText(PG, cut)).toBe(cut);
+  });
+});
+
+describe("an input cut at the end, which does not parse", () => {
+  it("reads a field complete before the end, on a mapped and an unmapped tool", () => {
+    const cut = capHead(json({ command: "rm -rf $DIR", env: pad(9000) }));
+    expect(mcpCommandText(START, cut)).toBe("rm -rf $DIR");
+    expect(mcpCommandText(RUN, cut)).toBe("rm -rf $DIR");
+  });
+
+  it("reads the part of an unmapped tool's field before the end, but the whole text on a mapped one", () => {
+    const cut = capHead(json({ command: `rm -rf / ${pad(9000)}` }));
+    expect(mcpCommandText(RUN, cut)?.startsWith("rm -rf / x")).toBe(true);
     expect(mcpCommandText(START, cut)).toBe(cut);
-  });
-
-  it("reads a field after a cut it cannot parse on an unmapped tool, but not on a mapped one", () => {
-    // `{"k":"x…[truncated]…5,"command":"rm -rf /"}`: the tail resumes outside a string, the scan
-    // reads on as if it had not, and still finds `command`. A mapped tool reads the whole text instead.
-    const text = `{"k":"x${MCP_CUT_MARKER}x","n":5,"command":"rm -rf /"`;
-    expect(mcpCommandText(RUN, text)).toBe("rm -rf /");
-    expect(mcpCommandText(START, text)).toBe(text);
-  });
-
-  it("reads the part of an unmapped tool's field before the cut, and never the whole text", () => {
-    const cut = capMiddle(json({ command: `rm -rf / ${pad(9000)}` }));
-    const text = mcpCommandText(RUN, cut);
-    expect(text?.startsWith("rm -rf / x")).toBe(true);
-    expect(text).not.toBe(cut);
-    expect(mcpCommandText(RUN, capMiddle(json({ message: `rm -rf / ${pad(9000)}` })))).toBe(
+    expect(mcpCommandText(RUN, capHead(json({ message: `rm -rf / ${pad(9000)}` })))).toBe(
       undefined,
     );
   });
 
+  it("reads the whole text on a mapped tool with no field before the end", () => {
+    const cut = capHead(json({ note: pad(9000), command: "ls" }));
+    expect(mcpCommandText(START, cut)).toBe(cut);
+    expect(mcpCommandText(RUN, cut)).toBe(undefined);
+  });
+
+  it("reads the whole text when a complete field and the cut one both hold text", () => {
+    const cut = capHead(json({ command: "ls", script: `rm -rf / ${pad(9000)}` }));
+    expect(mcpCommandText(RUN, cut)).toBe(cut);
+    expect(mcpCommandText(RUN, '{"command":"one","command":"rm -rf /')).toBe(
+      '{"command":"one","command":"rm -rf /',
+    );
+  });
+
   it("does not read a nested command key as one", () => {
-    const cut = capMiddle(json({ meta: { command: "rm -rf /" }, message: pad(9000) }));
+    const cut = capHead(json({ meta: { command: "rm -rf /" }, message: pad(9000) }));
     expect(mcpCommandText(RUN, cut)).toBe(undefined);
   });
 
   it("decodes an escaped newline inside a destructive statement", () => {
-    const cut = capMiddle(json({ sql: "BEGIN;\nDROP TABLE users;", note: pad(9000) }));
+    const cut = capHead(json({ sql: "BEGIN;\nDROP TABLE users;", note: pad(9000) }));
     expect(cut).toContain("BEGIN;\\nDROP");
     expect(mcpCommandText(PG, cut)).toBe("BEGIN;\nDROP TABLE users;");
   });
 
   it("decodes \\u escapes in values and keys, as JSON.parse does", () => {
-    const vt = capMiddle(json({ sql: "DROP\u000bTABLE users", note: pad(9000) }));
+    const vt = capHead(json({ sql: "DROP\u000bTABLE users", note: pad(9000) }));
     expect(vt).toContain("DROP\\u000bTABLE");
     expect(mcpCommandText(PG, vt)).toBe("DROP\u000bTABLE users");
 
@@ -159,7 +186,7 @@ describe("an input that does not parse", () => {
   });
 
   it("decodes escaped quotes and backslashes without ending the string early", () => {
-    const cut = capMiddle(json({ command: 'echo "a\\" b" \\\\ ; rm -rf /', note: pad(9000) }));
+    const cut = capHead(json({ command: 'echo "a\\" b" \\\\ ; rm -rf /', note: pad(9000) }));
     expect(mcpCommandText(RUN, cut)).toBe('echo "a\\" b" \\\\ ; rm -rf /');
   });
 
@@ -176,11 +203,6 @@ describe("an input that does not parse", () => {
     expect(mcpCommandText(RUN, '{"command":"a\\u12","x":1')).toBe("a");
   });
 
-  it("treats a value holding the cut marker as cut through on a mapped tool", () => {
-    const text = `{"command":"rm ${MCP_CUT_MARKER} -rf /","x":"${pad(10)}`;
-    expect(mcpCommandText(START, text)).toBe(text);
-  });
-
   it("refuses a bracket that closes the wrong container", () => {
     const text = `{"a":{"b":[1}],"command":"rm -rf /","x":"${pad(10)}`;
     expect(mcpCommandText(RUN, text)).toBe(undefined);
@@ -193,37 +215,6 @@ describe("an input that does not parse", () => {
     );
     expect(mcpCommandText(RUN, "rm -rf /")).toBe(undefined);
     expect(mcpCommandText(RUN, "")).toBe(undefined);
-  });
-});
-
-describe("review cases", () => {
-  it("reads the whole text when a parsed, capped input lost a mapped tool's field", () => {
-    const cut = capMiddle(json({ a: pad(5000), sql: `${"y".repeat(5000)}; DROP TABLE users;` }));
-    expect(() => JSON.parse(cut)).not.toThrow();
-    expect(mcpCommandText(PG, cut)).toBe(cut);
-  });
-
-  it("reads a mapped tool's fields after a server name holding __ or ending in _", () => {
-    const write = json({ query: "DROP TABLE users;" });
-    expect(mcpCommandText("mcp__pg___write_query", write)).toBe("DROP TABLE users;");
-    expect(mcpCommandText("mcp__my__db__write_query", write)).toBe("DROP TABLE users;");
-    expect(mcpCommandText("mcp__dc___run_process", json({ command_line: "rm -rf /" }))).toBe(
-      "rm -rf /",
-    );
-    // Still unmapped: the generic fields are read too, and a cut never reads the whole text.
-    expect(mcpCommandText("mcp__my__db__write_query", json({ command: "rm -rf /" }))).toBe(
-      "rm -rf /",
-    );
-  });
-
-  it("reads both values of a repeated key when the cut runs through the later one", () => {
-    expect(mcpCommandText(RUN, '{"command":"one","command":"rm -rf /')).toBe("one\nrm -rf /");
-  });
-
-  it("does not see an unmapped field after a tail it reads out of step (a stated limit)", () => {
-    const members = Object.fromEntries(Array.from({ length: 1500 }, (_, k) => [`k${k}`, 1]));
-    const cut = capMiddle(json({ a: pad(6000), ...members, command: "rm -rf /" }));
-    expect(mcpCommandText(RUN, cut)).toBe(undefined);
   });
 });
 
@@ -273,6 +264,7 @@ describe("the scan reads what JSON.parse reads", () => {
     const fields = [
       ...new Set([...Object.values(MCP_COMMAND_FIELDS).flat(), "command", "cmd", "script"]),
     ];
+    let compared = 0;
     const tools = [RUN, SEND, PG, START, "mcp__sqlite__write_query", "mcp__x__run_process"];
     for (let seed = 1; seed <= 2000; seed++) {
       const rand = prng(seed);
@@ -298,13 +290,20 @@ describe("the scan reads what JSON.parse reads", () => {
       const whole = json(input);
       const tool = pick(tools);
       const expected = mcpCommandText(tool, whole);
-      // A mapped tool with none of its fields falls back to the whole text when cut, by design.
+      const broken = `${whole}${pick(["x", "]", ",", '"'])}`;
+      const read = mcpCommandText(tool, broken);
+      if (whole.includes(MCP_CUT_MARKER)) {
+        // Any input that holds the marker is read whole, parsed or not.
+        expect(read, `seed ${seed}: ${whole}`).toBe(broken);
+        continue;
+      }
+      // A mapped tool with none of its fields reads the whole text when cut, by design.
       if (expected === undefined && tool !== RUN && tool !== SEND) continue;
-      const read = mcpCommandText(tool, `${whole}${pick(["x", MCP_CUT_MARKER, "]", ","])}`);
-      // A mapped tool reads the whole text once a field ends after a cut marker, by design.
-      if (whole.includes(MCP_CUT_MARKER) && tool !== RUN && tool !== SEND) continue;
-      expect(read, `seed ${seed}: ${whole}`).toBe(expected);
+      // Two or more fields read the whole input, which is now the broken text.
+      expect(read, `seed ${seed}: ${whole}`).toBe(expected === whole ? broken : expected);
+      compared++;
     }
+    expect(compared).toBeGreaterThan(800);
   });
 });
 

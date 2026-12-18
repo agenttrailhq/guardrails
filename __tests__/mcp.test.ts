@@ -1,3 +1,4 @@
+// cspell:words nocase
 /**
  * The MCP command-field tables, checked against the corpus that relies on them.
  *
@@ -7,12 +8,14 @@
  * not name would match the whole serialized input and nothing narrower. These tests make that
  * structural property explicit, and pin which guardrails read the `content` channel.
  */
+import picomatch from "picomatch";
 import { describe, expect, it } from "vitest";
 import {
   type Fixture,
   inMessage,
   type MatchCondition,
   MCP_COMMAND_FIELDS,
+  MCP_CUT_MARKER,
   MCP_GENERIC_COMMAND_FIELDS,
   MCP_SQL_TOOLS,
   MESSAGE_TOOL,
@@ -22,6 +25,7 @@ import {
   type Rule,
   SHELL_AND_MCP,
 } from "../src/index.js";
+import { labelAdmits } from "../src/labels.js";
 
 /** The tool segment of `mcp__<server>__<tool>`, or `undefined` for a tool that is not MCP. */
 function toolSegment(tool: string): string | undefined {
@@ -35,6 +39,8 @@ function commandText(fixture: Fixture): string | undefined {
   if (!("command" in fixture) || toolSegment(fixture.tool) === undefined) return undefined;
   return mcpCommandText(fixture.tool, fixture.command);
 }
+
+const GLOB = { dot: true, nocase: true };
 
 function positives(rule: Rule): MatchCondition[] {
   return [...(rule.match.any_of ?? []), ...(rule.match.all_of ?? [])];
@@ -106,8 +112,37 @@ describe("MCP block fixtures on command guardrails", () => {
     expect(commandText(mcp({ sql: "DROP TABLE users;" }, "mcp__postgres__query"))).toBe(
       "DROP TABLE users;",
     );
-    // A mapped tool never falls back to the generic names.
-    expect(commandText(mcp({ command: "rm -rf /" }, "mcp__sqlite__write_query"))).toBeUndefined();
+    // A mapped tool reads the generic names too: another server may name a tool alike.
+    expect(commandText(mcp({ command: "rm -rf /" }, "mcp__sqlite__write_query"))).toBe("rm -rf /");
+  });
+});
+
+/** A condition's channel, as the engine resolves it. */
+const channelOf = (c: MatchCondition) =>
+  c.channel ?? (c.label?.toLowerCase().startsWith("mcp__") ? "content" : "command");
+const hasDetail = (c: MatchCondition) =>
+  c.detail_contains !== undefined || c.detail_matches !== undefined;
+const admitsMcp = (c: MatchCondition) => c.label === undefined || c.label.includes("mcp__");
+
+describe("none_of exemptions", () => {
+  it("read the same channel as the conditions they exempt, on an MCP call", () => {
+    // A narrower exemption lets one field exempt another: a `grep` in a `cmd` field must not
+    // exempt a key in a message the positive condition reads from the whole input.
+    const offenders: string[] = [];
+    for (const rule of RULES) {
+      const read = new Set(
+        positives(rule)
+          .filter((c) => hasDetail(c) && admitsMcp(c))
+          .map(channelOf),
+      );
+      for (const c of (rule.match.none_of ?? []).filter((c) => hasDetail(c) && admitsMcp(c))) {
+        for (const channel of read) {
+          if (channelOf(c) !== channel)
+            offenders.push(`${rule.id}: ${channelOf(c)} exempts ${channel}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });
 
@@ -119,6 +154,7 @@ describe("the content channel", () => {
     expect(tagged).toEqual(["block-hardcoded-secrets"]);
     const secrets = RULES.find((rule) => rule.id === "block-hardcoded-secrets")!;
     expect(positives(secrets).every((c) => c.channel === "content")).toBe(true);
+    expect(secrets.match.none_of?.every((c) => c.channel === "content")).toBe(true);
   });
 
   it("block-hardcoded-secrets proves a key in MCP prose with no command field", () => {
@@ -132,7 +168,10 @@ describe("the content channel", () => {
 
 describe("the generated message fixtures", () => {
   const messages = (rule: Rule) =>
-    rule.fixtures.allow.filter((fixture) => fixture.tool === MESSAGE_TOOL);
+    rule.fixtures.allow.filter(
+      (fixture) =>
+        "command" in fixture && fixture.command.startsWith('{"to":"session-2","message":'),
+    );
   const shellAndMcp = RULES.filter((rule) =>
     positives(rule).some((c) => c.label === SHELL_AND_MCP),
   );
@@ -141,9 +180,64 @@ describe("the generated message fixtures", () => {
     expect(shellAndMcp.length).toBe(62);
     for (const rule of shellAndMcp) {
       const commands = new Set(
-        rule.fixtures.block.flatMap((fixture) => ("command" in fixture ? [fixture.command] : [])),
+        rule.fixtures.block.flatMap((fixture) =>
+          "command" in fixture && !fixture.command.includes(MCP_CUT_MARKER)
+            ? [fixture.command]
+            : [],
+        ),
       );
       expect(messages(rule).length, rule.id).toBe(commands.size);
+    }
+  });
+
+  it("total 1,258, through the chat tool unless a guardrail reads only other MCP tools", () => {
+    const all = RULES.flatMap(messages);
+    expect(all.length).toBe(1258);
+    const others = RULES.filter((rule) => messages(rule).some((f) => f.tool !== MESSAGE_TOOL));
+    expect(others.map((rule) => rule.id)).toEqual(["dd.sql-unscoped-write"]);
+    expect(messages(others[0]!).every((f) => f.tool === "mcp__chat__query")).toBe(true);
+  });
+
+  it("each pass a label that reads command text, so mcpCommandText decides them", () => {
+    const offenders: string[] = [];
+    for (const rule of RULES) {
+      const reading = positives(rule).filter((c) => hasDetail(c) && channelOf(c) === "command");
+      for (const fixture of messages(rule)) {
+        const admitted = reading.some(
+          (c) => c.label === undefined || picomatch(c.label, GLOB)(fixture.tool),
+        );
+        if (!admitted) offenders.push(`${rule.id}: ${fixture.tool}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("pick their tool with a label match that agrees with picomatch on every label here", () => {
+    const labels = new Set(
+      RULES.flatMap((rule) =>
+        [...positives(rule), ...(rule.match.none_of ?? [])].flatMap((c) =>
+          c.label === undefined ? [] : [c.label],
+        ),
+      ),
+    );
+    const tools = [
+      MESSAGE_TOOL,
+      "mcp__chat__query",
+      "mcp__pg__execute_sql",
+      "MCP__X__RUN_SQL",
+      "Bash",
+      "bash",
+      "PowerShell",
+      "Read",
+      "Grep",
+      "Edit",
+      "mcp_x",
+      "mcp__",
+    ];
+    for (const label of labels) {
+      for (const tool of tools) {
+        expect(labelAdmits(label, tool), `${label} ${tool}`).toBe(picomatch(label, GLOB)(tool));
+      }
     }
   });
 
