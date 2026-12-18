@@ -93,7 +93,8 @@ const mappedFields = (segment: string): readonly string[] | undefined =>
  * ends in `_`); it stays unmapped, so it never falls back to the whole input for being unread.
  */
 function commandFields(tool: string): { fields: readonly string[]; mapped: boolean } {
-  const segment = toolSegment(tool);
+  // The table's keys are lower case; a tool name is matched in any case, as a label glob is.
+  const segment = toolSegment(tool)?.toLowerCase();
   if (segment === undefined) return { fields: MCP_GENERIC_COMMAND_FIELDS, mapped: false };
   const own = mappedFields(segment);
   const fields = new Set(own ?? []);
@@ -136,9 +137,9 @@ function oneField(values: readonly (string | undefined)[], serialized: string): 
  * - **Does not parse** (an input cut at the end, or not JSON): one left-to-right scan of the
  *   text, see {@link scanTopLevelStrings}. It reads the depth-1 string fields it can, decoded
  *   exactly as `JSON.parse` would, and stops at the end of the text or the first character that
- *   is not valid JSON there. Every tool reads the whole text when the text ends inside one of
- *   its fields, and a mapped tool also when no field was found; otherwise the result is as for a
- *   parsed object.
+ *   is not valid JSON there. Every tool reads the whole text when the scan stops before the
+ *   top-level object closes, and a mapped tool also when no field was found; otherwise (the object
+ *   closed, and junk follows it) the result is as for a parsed object.
  * - **Parses, but not as an object** (an array, a string, a number): the whole text for a mapped
  *   tool, `undefined` for an unmapped one.
  *
@@ -176,9 +177,11 @@ export function mcpCommandText(tool: string, serialized: string): string | undef
 
   const scan = scanTopLevelStrings(serialized, fields);
   if (!scan.object) return mapped ? serialized : undefined;
-  // A field the text ended inside is read whole on every tool: its partial value can end inside
-  // a quote, and a command that a quote opens and the cut never closes reads as a quoted mention.
-  if (scan.open !== undefined) return serialized;
+  // Text that stops before the top-level object closes is read whole on every tool, as before the
+  // split. A field it ended inside can end inside a quote the cut never closed, which reads as a
+  // quoted mention; and a field it never reached may hold the command, so the one field it did
+  // read cannot be trusted to be the only one.
+  if (!scan.closed) return serialized;
   if (mapped && scan.complete.size === 0) return serialized;
   return oneField(
     fields.map((field) => scan.complete.get(field)),
@@ -190,10 +193,10 @@ export function mcpCommandText(tool: string, serialized: string): string | undef
 interface Scan {
   /** The text opens a JSON object. When false, nothing else was read. */
   readonly object: boolean;
+  /** The top-level object closed: the scan read every member. */
+  readonly closed: boolean;
   /** Each wanted field whose string value closed, decoded. A repeated key keeps its last value. */
   readonly complete: ReadonlyMap<string, string>;
-  /** A wanted field whose string value the text ended inside, with what was decoded of it. */
-  readonly open: { readonly field: string; readonly partial: string } | undefined;
 }
 
 const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
@@ -226,7 +229,6 @@ const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
  */
 function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
   const complete = new Map<string, string>();
-  let open: Scan["open"];
   let i = 0;
   const n = text.length;
 
@@ -339,10 +341,10 @@ function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
   };
 
   skipWhitespace();
-  if (text[i] !== "{") return { object: false, complete, open };
+  if (text[i] !== "{") return { object: false, closed: false, complete };
   i++;
   skipWhitespace();
-  if (text[i] === "}") return { object: true, complete, open };
+  if (text[i] === "}") return { object: true, closed: true, complete };
   for (;;) {
     skipWhitespace();
     if (text[i] !== '"') break;
@@ -356,12 +358,7 @@ function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
     if (text[i] === '"') {
       const isWanted = wanted.includes(key.value);
       const value = readString(isWanted);
-      if (!value.closed) {
-        if (isWanted) {
-          open = { field: key.value, partial: value.value };
-        }
-        break;
-      }
+      if (!value.closed) break;
       if (isWanted) complete.set(key.value, value.value);
     } else {
       if (wanted.includes(key.value)) complete.delete(key.value);
@@ -372,7 +369,7 @@ function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
       i++;
       continue;
     }
-    break;
+    return { object: true, closed: text[i] === "}", complete };
   }
-  return { object: true, complete, open };
+  return { object: true, closed: false, complete };
 }

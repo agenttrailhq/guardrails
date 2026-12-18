@@ -81,6 +81,14 @@ export const ddRmRfAbsolute: Rule = {
       // Cut at the end inside a quoted mention: the field is read as the whole input, so the cut
       // cannot leave a quote open that turns the text into an exempt mention.
       mcpCutAtEnd({ command: `echo "rm -rf /"${" ".repeat(40)}` }, "mcp__srv__run"),
+      // Cut at the end after one complete field: the cut may have dropped another, so the input is
+      // read whole and the first field's temp delete does not exempt it.
+      { tool: "mcp__srv__run", command: '{"command":"rm -rf /tmp/a","cm' },
+      // A comma is not part of a temp path: PowerShell reads `/tmp/a,/Users` as two paths.
+      bash("rm -rf /tmp/a,/home"),
+      mcp({ command: "rm -r -fo /tmp/a,/Users" }, "mcp__srv__run"),
+      mcp({ command: "rm -Recurse -Force /tmp/a,/Users" }, "mcp__dc__start_process"),
+      mcp({ command_line: "rm -rf /tmp/a,/home" }, "mcp__x__run_process"),
       bash("rm -rf /etc"),
       bash("rm -Rf /var/lib/postgresql"),
       bash("rm -rf /usr/local/bin"),
