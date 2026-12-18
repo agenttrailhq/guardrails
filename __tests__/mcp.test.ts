@@ -10,13 +10,17 @@
 import { describe, expect, it } from "vitest";
 import {
   type Fixture,
+  inMessage,
   type MatchCondition,
   MCP_COMMAND_FIELDS,
   MCP_GENERIC_COMMAND_FIELDS,
   MCP_SQL_TOOLS,
+  MESSAGE_TOOL,
   mcp,
+  mcpCommandText,
   RULES,
   type Rule,
+  SHELL_AND_MCP,
 } from "../src/index.js";
 
 /** The tool segment of `mcp__<server>__<tool>`, or `undefined` for a tool that is not MCP. */
@@ -26,21 +30,10 @@ function toolSegment(tool: string): string | undefined {
   return parts.slice(2).join("__");
 }
 
-/**
- * The text a `command` condition reads on an MCP fixture, per the two tables: the mapped fields
- * for a mapped tool, else the generic ones, each a top-level non-empty string, joined with a
- * newline. `undefined` when none is present.
- */
+/** The text a `command` condition reads on an MCP fixture: `mcpCommandText`, the one split. */
 function commandText(fixture: Fixture): string | undefined {
-  if (!("command" in fixture)) return undefined;
-  const segment = toolSegment(fixture.tool);
-  if (segment === undefined) return undefined;
-  const input = JSON.parse(fixture.command) as Record<string, unknown>;
-  const fields = MCP_COMMAND_FIELDS[segment] ?? MCP_GENERIC_COMMAND_FIELDS;
-  const values = fields
-    .map((field) => input[field])
-    .filter((value): value is string => typeof value === "string" && value.length > 0);
-  return values.length > 0 ? values.join("\n") : undefined;
+  if (!("command" in fixture) || toolSegment(fixture.tool) === undefined) return undefined;
+  return mcpCommandText(fixture.tool, fixture.command);
 }
 
 function positives(rule: Rule): MatchCondition[] {
@@ -134,5 +127,69 @@ describe("the content channel", () => {
       (fixture) => isMcpFixture(fixture) && commandText(fixture) === undefined,
     );
     expect(prose.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the generated message fixtures", () => {
+  const messages = (rule: Rule) =>
+    rule.fixtures.allow.filter((fixture) => fixture.tool === MESSAGE_TOOL);
+  const shellAndMcp = RULES.filter((rule) =>
+    positives(rule).some((c) => c.label === SHELL_AND_MCP),
+  );
+
+  it("cover every guardrail labelled for the shells and MCP, one per command block fixture", () => {
+    expect(shellAndMcp.length).toBe(62);
+    for (const rule of shellAndMcp) {
+      const commands = new Set(
+        rule.fixtures.block.flatMap((fixture) => ("command" in fixture ? [fixture.command] : [])),
+      );
+      expect(messages(rule).length, rule.id).toBe(commands.size);
+    }
+  });
+
+  it("carry no command text, so they prove the split and nothing else", () => {
+    for (const rule of RULES) {
+      for (const fixture of messages(rule)) expect(commandText(fixture), rule.id).toBeUndefined();
+    }
+  });
+
+  it("are not added to the content guardrail, where a message is meant to match", () => {
+    expect(messages(RULES.find((rule) => rule.id === "block-hardcoded-secrets")!)).toEqual([]);
+  });
+
+  it("the check BITES: read as the whole input, most of them would match their guardrail", () => {
+    let matched = 0;
+    let total = 0;
+    for (const rule of shellAndMcp) {
+      const patterns = positives(rule).flatMap((c) =>
+        c.label === SHELL_AND_MCP ? (c.detail_matches ?? []) : [],
+      );
+      for (const fixture of messages(rule)) {
+        total++;
+        const whole = "command" in fixture ? fixture.command : "";
+        if (patterns.some((source) => new RegExp(source, "i").test(whole))) matched++;
+      }
+    }
+    expect(total).toBeGreaterThan(300);
+    expect(matched / total).toBeGreaterThan(0.5);
+  });
+
+  it("a key in a message is still caught by the content guardrail", () => {
+    const secrets = RULES.find((rule) => rule.id === "block-hardcoded-secrets")!;
+    const keys = secrets.fixtures.block.flatMap((fixture) =>
+      "command" in fixture && !fixture.tool.startsWith("mcp__") ? [fixture.command] : [],
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      const wrapped = inMessage(key);
+      const text = "command" in wrapped ? wrapped.command : "";
+      const hit = positives(secrets).some(
+        (c) =>
+          (c.detail_contains ?? []).every((part) => text.includes(part)) &&
+          (c.detail_matches === undefined ||
+            c.detail_matches.some((source) => new RegExp(source, "i").test(text))),
+      );
+      expect(hit, key).toBe(true);
+    }
   });
 });

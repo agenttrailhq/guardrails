@@ -7,13 +7,21 @@
  *
  * The matcher below follows the engine that evaluates these guardrails (in `@agenttrail/guard`):
  * `detail_matches` is compiled with the `i` flag, `detail_contains` is case-sensitive, label and
- * file globs are picomatch with `dot` and `nocase`, an MCP call's text is its serialized input,
- * and a file path is also matched with its `.` and `..` segments resolved.
+ * file globs are picomatch with `dot` and `nocase`, and a file path is also matched with its `.`
+ * and `..` segments resolved. On an MCP call a condition on the `content` channel reads the
+ * serialized input and one on the `command` channel reads `mcpCommandText` of it; a condition
+ * with no `channel` reads `content` when its label starts with `mcp__`, else `command`.
  */
 import { posix } from "node:path";
 import picomatch from "picomatch";
 import { describe, expect, it } from "vitest";
-import { type Fixture, type MatchCondition, RULES, type Rule } from "../src/index.js";
+import {
+  type Fixture,
+  type MatchCondition,
+  mcpCommandText,
+  RULES,
+  type Rule,
+} from "../src/index.js";
 
 const GLOB = { dot: true, nocase: true };
 
@@ -41,11 +49,22 @@ function toCall(fixture: Fixture): Call {
     : { tool: fixture.tool, command: fixture.command, paths: [] };
 }
 
+/** The text a condition's detail matchers read on `call`, by its channel. */
+function channelText(condition: MatchCondition, call: Call): string | undefined {
+  if (call.command === undefined || !call.tool.toLowerCase().startsWith("mcp__")) {
+    return call.command;
+  }
+  const channel =
+    condition.channel ??
+    (condition.label?.toLowerCase().startsWith("mcp__") ? "content" : "command");
+  return channel === "content" ? call.command : mcpCommandText(call.tool, call.command);
+}
+
 function conditionMatches(condition: MatchCondition, call: Call): boolean {
   if (condition.kind.toLowerCase() !== "execute_tool") return false;
   if (condition.label !== undefined && !picomatch(condition.label, GLOB)(call.tool)) return false;
 
-  const text = call.command;
+  const text = channelText(condition, call);
   if (condition.detail_contains !== undefined) {
     if (text === undefined || !condition.detail_contains.every((part) => text.includes(part))) {
       return false;

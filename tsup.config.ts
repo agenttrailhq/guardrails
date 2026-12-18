@@ -20,6 +20,9 @@ export default defineConfig({
     // manifest (or the reverse) is what `release-public.sh`'s R8 catches — it asserts
     // every `exports` target actually exists in the packed tarball.
     guardrails: "src/rules.ts",
+    // The MCP field tables and `mcpCommandText`, alone: plain TypeScript with no imports, for
+    // an engine that splits an MCP call's input without loading the catalog.
+    mcp: "src/mcp.ts",
     schema: "src/schema.ts",
   },
   format: ["esm", "cjs"],

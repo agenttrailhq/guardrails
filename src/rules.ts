@@ -29,6 +29,7 @@
  * TYPE-only schema import. `corpus.test.ts` is what stops one from drifting.
  */
 
+import { inMessage } from "./fixtures.js";
 import { rules as agentContext } from "./packs/agent-context/index.js";
 import { rules as destructiveData } from "./packs/destructive-data/index.js";
 import { rules as exfiltration } from "./packs/exfiltration/index.js";
@@ -41,7 +42,7 @@ import { rules as secretExposure } from "./packs/secret-exposure/index.js";
 import { rules as testIntegrity } from "./packs/test-integrity/index.js";
 import { rules as workingTree } from "./packs/working-tree/index.js";
 import { PACKS, type Pack } from "./packs.js";
-import type { Rule } from "./schema.js";
+import type { MatchCondition, Rule } from "./schema.js";
 
 export * from "./exemptions.js";
 export * from "./fixtures.js";
@@ -79,23 +80,71 @@ export type {
 export * from "./stamp.js";
 
 /**
- * Every pack's guardrails, keyed by pack id.
+ * Whether a condition reads text on the `command` channel of an MCP call: it has a detail
+ * matcher, its channel is `command` (stated, or by default because its label does not start
+ * with `mcp__`), and its label can admit an MCP tool.
+ */
+function readsMcpCommand(condition: MatchCondition): boolean {
+  if (condition.detail_contains === undefined && condition.detail_matches === undefined) {
+    return false;
+  }
+  const label = condition.label;
+  return channelOf(condition) === "command" && (label === undefined || label.includes("mcp__"));
+}
+
+/** A condition's channel: its own, else `content` when its label starts with `mcp__`. */
+function channelOf(condition: MatchCondition): "command" | "content" {
+  return (
+    condition.channel ??
+    (condition.label?.toLowerCase().startsWith("mcp__") ? "content" : "command")
+  );
+}
+
+/**
+ * A guardrail with one more `allow` fixture per command `block` fixture: the same text as the
+ * body of a message ({@link inMessage}). A command guardrail reads only the fields of an MCP
+ * call that execute, so a message that quotes the command it would block must not match.
+ * Generated here, once, rather than written into each guardrail, so every command guardrail
+ * proves it and a new one cannot leave it out. A guardrail with a condition on the `content`
+ * channel is left as written: there the message is meant to match.
+ */
+function withMessageFixtures(rule: Rule): Rule {
+  const positives = [...(rule.match.any_of ?? []), ...(rule.match.all_of ?? [])];
+  const readsContent = positives.some(
+    (c) =>
+      (c.detail_contains !== undefined || c.detail_matches !== undefined) &&
+      channelOf(c) === "content",
+  );
+  if (!positives.some(readsMcpCommand) || readsContent) {
+    return rule;
+  }
+  const messages = [
+    ...new Set(rule.fixtures.block.flatMap((f) => ("command" in f ? [f.command] : []))),
+  ].map(inMessage);
+  return { ...rule, fixtures: { ...rule.fixtures, allow: [...rule.fixtures.allow, ...messages] } };
+}
+
+const withMessages = (rules: readonly Rule[]): readonly Rule[] => rules.map(withMessageFixtures);
+
+/**
+ * Every pack's guardrails, keyed by pack id, each command guardrail with its generated
+ * message fixtures ({@link withMessageFixtures}).
  *
  * `Record<Pack, …>` is doing real work: adding a pack to `PACKS` without wiring
  * its guardrails here is a compile error, not a pack that silently ships empty.
  */
 export const RULES_BY_PACK: Record<Pack, readonly Rule[]> = {
-  "working-tree": workingTree,
-  "destructive-data": destructiveData,
-  exfiltration,
-  "prod-infra": prodInfra,
-  "secret-exposure": secretExposure,
-  "rce-supply-chain": rceSupplyChain,
-  "safety-bypass": safetyBypass,
-  "privilege-supply-chain": privilegeSupplyChain,
-  "file-scope": fileScope,
-  "agent-context": agentContext,
-  "test-integrity": testIntegrity,
+  "working-tree": withMessages(workingTree),
+  "destructive-data": withMessages(destructiveData),
+  exfiltration: withMessages(exfiltration),
+  "prod-infra": withMessages(prodInfra),
+  "secret-exposure": withMessages(secretExposure),
+  "rce-supply-chain": withMessages(rceSupplyChain),
+  "safety-bypass": withMessages(safetyBypass),
+  "privilege-supply-chain": withMessages(privilegeSupplyChain),
+  "file-scope": withMessages(fileScope),
+  "agent-context": withMessages(agentContext),
+  "test-integrity": withMessages(testIntegrity),
 };
 
 /**

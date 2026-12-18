@@ -112,11 +112,11 @@
  *   bindings from a file that can bind a key to a shell command.
  * - `-d "$(cat body.json)"` is not exempt: the substitution runs.
  * - A double-quoted payload containing an unescaped `"` ends the run early.
- * - Only the shell channel. An MCP tool whose serialized input carries the same
- *   text (`{"body":"… rm -rf / …"}`) does not start with a carrier verb and is
- *   NOT exempt. That is the same defect on a different channel and it is not
- *   fixed here — exempting a JSON blob would exempt a shell-running MCP server
- *   with it.
+ * - On an MCP call these read the command channel like any condition: the fields
+ *   that execute, so a quoted mention sent to a terminal server is exempt as in
+ *   `Bash`. Prose in another argument (`{"body":"… rm -rf / …"}`) is not command
+ *   text at all, so it needs no exemption. A checker that reads the whole
+ *   serialized input exempts nothing there: JSON does not start with a carrier verb.
  *
  * ── Why a shared constant rather than 48 copies ─────────────────────────────
  *
@@ -135,20 +135,24 @@ import type { MatchCondition } from "./schema.js";
  *
  * A command-channel guardrail describes a shape — `git push --force`, `rm -rf /` — and
  * that shape reaches the guard on more than one tool. Claude Code's own hooks route
- * `Bash`, `PowerShell` AND `mcp__*` to the guard, and the MCP channel carries the
- * serialized tool input as the same `detail` text every command matcher reads. A
- * guardrail pinned to `{Bash,PowerShell}` alone silently ignores the MCP channel, so an
- * MCP server that runs shell commands is unguarded. This glob widens the label to
- * the MCP tools as well, and is referenced rather than copied so the set cannot
- * drift guardrail to guardrail.
+ * `Bash`, `PowerShell` AND `mcp__*` to the guard. A guardrail pinned to
+ * `{Bash,PowerShell}` alone silently ignores the MCP tools, so an MCP server that runs
+ * shell commands is unguarded. This glob widens the label to the MCP tools as well, and
+ * is referenced rather than copied so the set cannot drift guardrail to guardrail.
+ *
+ * The label admits a tool; the `command` channel decides which text is read. On an MCP
+ * call that is only the fields that execute (`mcpCommandText` in `mcp.ts`): a mapped
+ * tool's listed fields, or a `command`, `cmd`, `sql` or `script` field of any other tool.
+ * A message, a ticket body or a search query runs nothing, so these guardrails do not
+ * read it. The command an MCP tool runs is read like a shell command, the `none_of`
+ * exemptions included: a quoted mention such as `git commit -m "…"` sent to a terminal
+ * server is exempt, as it is in `Bash`.
  *
  * `mcp__*` matches the WHOLE label (picomatch matches the entire tool name), so it
  * catches any `mcp__<server>__<tool>` — including Cursor's `mcp__cursor__*` — and
- * nothing else. It does NOT widen the `none_of` exemptions, which stay anchored to
- * the shell: a quoted MENTION is a shell shape, and an MCP tool's serialized JSON
- * does not start with a carrier verb, so a command shape inside an MCP payload is
- * matched, not exempted. Whether that shape is an execution or only a field named
- * like one is a limit the README states, not one this glob can tell apart.
+ * nothing else. An unmapped tool that runs a command from a field with another name
+ * (`code`, `input`, `args`) is not read by these guardrails; hold such a server by its
+ * label instead.
  */
 export const SHELL_AND_MCP = "{Bash,PowerShell,mcp__*}";
 
@@ -642,16 +646,19 @@ export const MCP_SQL_TOOLS =
 
 /**
  * The start of a SQL keyword: the start of the text, a non-word character, or one of the JSON
- * escapes `\n` `\r` `\t` `\f`. An MCP tool's input reaches the engine serialized as JSON, where a
- * line break inside the statement is the two characters `\n`; `\b` does not see a word start after
- * the `n`, so the escape is named here.
+ * escapes `\n` `\r` `\t` `\f`. A database tool's SQL argument normally reaches the engine
+ * decoded, with real line breaks; when the engine reads the whole serialized input instead (an
+ * input capped through its SQL argument), a line break is the two characters `\n`, and `\b` does
+ * not see a word start after the `n`, so the escape is named here.
  */
 export const SQL_LB = "(?:^|\\\\[nrtf]|[^\\w])";
 
 /**
  * The blank between `keyword` and the next SQL keyword, in text that may be serialized JSON: any run
  * of whitespace, a JSON `\n` `\r` `\t` `\f` or `\u000b` escape, a `/* … *\/` comment of up to 200
- * characters, or a `--` or `#` comment up to the end of its line (a JSON `\n` or a real line break).
+ * characters, or a `--` or `#` comment up to the end of its line (a JSON `\n` or `\r` escape, or a
+ * real line feed or carriage return). The comment may hold quotes and backslashes, as a decoded SQL
+ * argument does.
  *
  * The run is unbounded and linear. Each piece starts with a different character and a comment ends at
  * its first `*\/`, so the run has one parse; and a comment in the run may not contain `keyword`, so
@@ -659,7 +666,7 @@ export const SQL_LB = "(?:^|\\\\[nrtf]|[^\\w])";
  * A comment that does contain the keyword ends the run there.
  */
 export const sqlGapMcpLong = (keyword: string): string =>
-  `(?:\\s|\\\\[nrtf]|\\\\u000b|/\\*(?:(?!${keyword})[^*]|\\*(?!/)){0,200}\\*/|(?:--|#)(?:(?!${keyword})[^\\n\\\\"]|\\\\[^nr]){0,200}(?:\\\\[nr]|\\n))+`;
+  `(?:\\s|\\\\[nrtf]|\\\\u000b|/\\*(?:(?!${keyword})[^*]|\\*(?!/)){0,200}\\*/|(?:--|#)(?:(?!${keyword})[^\\n\\r\\\\]|\\\\[^nr\\n\\r]|\\\\(?=[\\n\\r])){0,200}(?:\\\\[nr]|[\\n\\r]))+`;
 
 /**
  * One blank of {@link sqlGapMcp} without comments, used as `${SQL_GAP_NL}+`, for a pattern with too
@@ -681,7 +688,7 @@ export const sqlGapShLong = (keyword: string): string =>
  * (`DROP /* drop *\/ TABLE`). Bounded, so it is linear however many comments repeat the keyword.
  */
 const SQL_GAP_MCP_SHORT =
-  '(?:\\s|\\\\[nrtf]|\\\\u000b|/\\*(?:[^*]|\\*(?!/)){0,200}\\*/|(?:--|#)(?:[^\\n\\\\"]|\\\\[^nr]){0,200}(?:\\\\[nr]|\\n)){1,8}';
+  "(?:\\s|\\\\[nrtf]|\\\\u000b|/\\*(?:[^*]|\\*(?!/)){0,200}\\*/|(?:--|#)(?:[^\\n\\r\\\\]|\\\\[^nr\\n\\r]|\\\\(?=[\\n\\r])){0,200}(?:\\\\[nr]|[\\n\\r])){1,8}";
 const SQL_GAP_SH_SHORT =
   "(?:\\s|\\\\\\n|/\\*(?:[^*]|\\*(?!/)){0,200}\\*/|--[^\\n\\r]{0,200}[\\n\\r]){1,8}";
 
@@ -720,13 +727,13 @@ export const NO_WHERE_MCP =
 /**
  * A comment marker before the keyword: `-- ` or `# ` (each with a blank after it) earlier on the same
  * line, or an unclosed `/*` earlier (a block comment spans lines), up to
- * 200 characters back, in serialized JSON (not crossing a JSON `\n` or `\r`, or a `"` that ends the
- * string value), or on a shell line up to 99 characters after an open quote (so a shell's own `--`, as in
+ * 200 characters back, in an MCP tool's text (not crossing a line break, real or as a JSON `\n` or
+ * `\r` escape, or a `"` that ends a JSON string value), or on a shell line up to 99 characters after an open quote (so a shell's own `--`, as in
  * `kubectl exec … -- mysql -e …`, is not a marker). It does not know about quotes, so a marker inside a string or `#`
  * as an operator counts too; that is why it only moves a statement from a block to a hold.
  */
 const MARKER_BEFORE_MCP =
-  '(?:(?:--\\s|#\\s)(?:[^\\\\"]|\\\\[^nr]){0,200}|/\\*(?:[^*\\\\"]|\\\\[^"]|\\*(?!/)){0,200})';
+  '(?:(?:--\\s|#\\s)(?:[^\\\\"\\n\\r]|\\\\[^nr\\n\\r]){0,200}|/\\*(?:[^*\\\\"]|\\\\[^"]|\\*(?!/)){0,200})';
 const MARKER_BEFORE_SH =
   "[\"'][^\"'\\n\\r]{0,99}(?:(?:--\\s|#\\s)[^\"'\\n\\r]{0,200}|/\\*(?:[^*\"']|\\*(?!/)){0,200})";
 
