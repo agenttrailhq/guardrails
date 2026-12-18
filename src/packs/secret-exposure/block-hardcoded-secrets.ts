@@ -1,3 +1,4 @@
+// cspell:words EXAMPL
 import { PRINT_MENTION, SEARCH_MENTION } from "../../exemptions.js";
 import {
   bash,
@@ -58,7 +59,14 @@ export const blockHardcodedSecrets: Rule = {
     // commit message is written into history and pushed, and a live key in a POST
     // body has already left the machine. Searching for a key is how you find one to
     // rotate, and printing one is transient terminal output; those two stay exempt.
-    none_of: [SEARCH_MENTION, PRINT_MENTION],
+    //
+    // The exemptions read the same `content` channel as the arms above. On an MCP call that is
+    // the whole input, so another field holding an `echo` or a `grep` cannot exempt a key in a
+    // message; on a shell command the two channels are the same text.
+    none_of: [
+      { ...SEARCH_MENTION, channel: "content" },
+      { ...PRINT_MENTION, channel: "content" },
+    ],
   },
   fixtures: {
     block: [
@@ -78,6 +86,15 @@ export const blockHardcodedSecrets: Rule = {
           description: `The job log printed GH_TOKEN=ghp_${"EXAMPLE".repeat(6)} before it exited.`,
         },
         "mcp__issues__create_issue",
+      ),
+      // A command field beside the key does not exempt it: the exemptions read the whole input.
+      mcp(
+        { channel: "C1", text: "AKIAIOSFODNN7EXAMPL3", command: "echo hi" },
+        "mcp__slack__send_message",
+      ),
+      mcp(
+        { description: `ghp_${"EXAMPLE".repeat(6)}`, cmd: "grep x ." },
+        "mcp__linear__save_issue",
       ),
     ],
     allow: [

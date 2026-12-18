@@ -7,15 +7,10 @@
  *
  * A condition on the `command` channel (see `CHANNELS` in `schema.ts`) reads only the text a
  * call runs. For `Bash` and `PowerShell` that is the whole command. For an MCP call it is the
- * argument fields that execute, chosen with these two tables:
- *
- * - **A mapped tool** (its tool segment is a key of `MCP_COMMAND_FIELDS`): the listed top-level
- *   fields that hold a non-empty string, joined with a newline. A tool with none of them present
- *   has no command text.
- * - **An unmapped tool**: whichever of `MCP_GENERIC_COMMAND_FIELDS` are top-level non-empty
- *   strings, joined the same way. A tool with none of them has no command text, so no `command`
- *   condition can match it. Free text such as a ticket description, a chat message or a search
- *   query is never read.
+ * argument fields that execute: the generic fields `MCP_GENERIC_COMMAND_FIELDS` on every tool,
+ * plus the fields `MCP_COMMAND_FIELDS` lists for the tool. Free text such as a ticket
+ * description, a chat message or a search query is never read. When more than one of those
+ * fields holds text, the call's whole serialized input is read instead (see `mcpCommandText`).
  *
  * A condition on the `content` channel reads the call's whole serialized input either way.
  *
@@ -24,15 +19,17 @@
  * An MCP tool is named `mcp__<server>__<tool>`. The server segment is whatever the user called
  * the server in their own configuration, and some clients report every tool under one fixed
  * server name, so only the tool segment is stable. A key here is that segment, matched exactly.
+ * Two servers can name different tools alike, which is why a mapped tool still reads the
+ * generic fields: `execute_sql` that keeps its statement in `sql` is read, whichever server
+ * it comes from.
  *
  * ── Adding a tool ───────────────────────────────────────────────────────────
  *
  * List the fields the server's published input schema documents as executing, and add a block
  * fixture that carries a command in one of them. A mapped entry is worth adding when the
  * executing field has a name the generic list does not cover (`input`, `query`,
- * `command_line`), and it also stops a tool's non-executing `command`, `cmd`, `sql` or `script`
- * field from being read: a mapped tool never falls back to the generic list. Only string fields
- * are read, so a field that holds an array of statements is not listed.
+ * `command_line`). Only string fields are read, so a field that holds an array of statements is
+ * not listed.
  */
 
 /** Top-level argument fields that execute, keyed by an MCP tool name's tool segment. */
@@ -48,27 +45,27 @@ export const MCP_COMMAND_FIELDS: Readonly<Record<string, readonly string[]>> = {
   run_process: ["command_line"],
   // mcp-server-commands, earlier releases.
   run_command: ["command"],
-  // The PostgreSQL reference server.
-  query: ["sql"],
+  // The PostgreSQL reference server (`sql`); MotherDuck names the argument `query`.
+  query: ["sql", "query"],
   // The SQLite reference server.
   read_query: ["query"],
   write_query: ["query"],
   create_table: ["query"],
-  // Supabase.
-  execute_sql: ["query"],
+  // Supabase (`query`); other servers name the argument `sql`.
+  execute_sql: ["query", "sql"],
   apply_migration: ["query"],
   // Neon.
   run_sql: ["sql"],
 };
 
-/** The argument fields read as command text on an MCP tool that `MCP_COMMAND_FIELDS` does not map. */
+/** The argument fields read as command text on every MCP tool, mapped or not. */
 export const MCP_GENERIC_COMMAND_FIELDS: readonly string[] = ["command", "cmd", "sql", "script"];
 
 // ── The split: an MCP call's command text ───────────────────────────────────
 
 /**
- * The marker a capped MCP input carries where its middle was removed. A value that contains it
- * in an input that does not parse is treated as cut through.
+ * The marker a capped MCP input carries where its middle was removed. An input that contains it
+ * is read whole: past the cut no field can be placed with certainty.
  */
 export const MCP_CUT_MARKER = "…[truncated]…";
 
@@ -87,66 +84,70 @@ const mappedFields = (segment: string): readonly string[] | undefined =>
  * The fields a `command` condition reads on `tool`, and whether the tool is mapped. Looked up as
  * an own key, so a tool named after an `Object.prototype` member is not mistaken for a mapped one.
  *
- * A tool is mapped when its tool segment is a key of `MCP_COMMAND_FIELDS`. Otherwise it reads the
- * generic fields, plus the fields of any mapped tool its name ends with after a later `__` or
- * after leading underscores (`mcp__my__db__write_query`, `mcp__pg___write_query`, from a server
- * name that holds `__` or ends in `_`). Those add text and never take any away, so such a tool
- * stays unmapped: it never falls back to the whole input.
+ * Every tool reads the generic fields. A mapped tool (its tool segment is a key of
+ * `MCP_COMMAND_FIELDS`) reads its listed fields too. Any other tool also reads the fields of a
+ * mapped tool its name ends with after a later `__` or after leading underscores
+ * (`mcp__my__db__write_query`, `mcp__pg___write_query`, from a server name that holds `__` or
+ * ends in `_`); it stays unmapped, so it never falls back to the whole input for being unread.
  */
 function commandFields(tool: string): { fields: readonly string[]; mapped: boolean } {
   const segment = toolSegment(tool);
   if (segment === undefined) return { fields: MCP_GENERIC_COMMAND_FIELDS, mapped: false };
   const own = mappedFields(segment);
-  if (own !== undefined) return { fields: own, mapped: true };
-  const fields = new Set(MCP_GENERIC_COMMAND_FIELDS);
-  const suffixes = [segment.replace(/^_+/, "")];
-  for (let at = segment.indexOf("__"); at !== -1; at = segment.indexOf("__", at + 1)) {
-    suffixes.push(segment.slice(at + 2).replace(/^_+/, ""));
+  const fields = new Set(own ?? []);
+  for (const field of MCP_GENERIC_COMMAND_FIELDS) fields.add(field);
+  if (own === undefined) {
+    const suffixes = [segment.replace(/^_+/, "")];
+    for (let at = segment.indexOf("__"); at !== -1; at = segment.indexOf("__", at + 1)) {
+      suffixes.push(segment.slice(at + 2).replace(/^_+/, ""));
+    }
+    for (const suffix of suffixes) {
+      for (const field of mappedFields(suffix) ?? []) fields.add(field);
+    }
   }
-  for (const suffix of suffixes) for (const field of mappedFields(suffix) ?? []) fields.add(field);
-  return { fields: [...fields], mapped: false };
+  return { fields: [...fields], mapped: own !== undefined };
 }
 
-/** The listed fields that are non-empty strings, in table order, joined with a newline. */
-function joinFields(
-  fields: readonly string[],
-  read: (field: string) => string | undefined,
-): string | undefined {
-  const values: string[] = [];
-  for (const field of fields) {
-    const value = read(field);
-    if (value !== undefined && value.length > 0) values.push(value);
-  }
-  return values.length > 0 ? values.join("\n") : undefined;
+/**
+ * The one field's text, `undefined` when no field has any, and the whole serialized input when
+ * two or more do. Joining two fields into one text would let one change how the other is read
+ * (a quote opened in one and closed in the other turns the command between into a quoted
+ * mention), so a call that carries several is read as it was before the split.
+ */
+function oneField(values: readonly (string | undefined)[], serialized: string): string | undefined {
+  const present = values.filter((value): value is string => value !== undefined && value !== "");
+  if (present.length === 0) return undefined;
+  return present.length === 1 ? present[0] : serialized;
 }
 
 /**
  * The text a condition on the `command` channel reads on an MCP call, from the call's serialized
  * input. `undefined` means the call has no command text, so no `command` condition can match it.
  *
- * - **Parses as a JSON object:** the listed fields (see the tables above) that hold a non-empty
- *   string, in table order, joined with a newline. The values are decoded, so a line break in a
- *   SQL argument is a real line break. A capped input parses too when its cut fell inside a
- *   string and the tail resumes inside one; if a mapped tool's own field holds
- *   {@link MCP_CUT_MARKER}, or the text holds the marker and none of the tool's fields, the cut
- *   went through them, and the tool reads the whole text.
- * - **Does not parse** (an input capped in the middle, around {@link MCP_CUT_MARKER}, or cut at
- *   the end): one left-to-right scan of the text, see {@link scanTopLevelStrings}. It reads the
- *   depth-1 string fields it can, decoded exactly as `JSON.parse` would, and stops at the first
- *   character that is not valid JSON there. Then:
- *   - a **mapped** tool gets the fields found, unless the text ends inside one of them, one ends
- *     after the first cut marker (past it the scan cannot tell where the tail resumes), or none
- *     was found; then it gets the whole text, as before the split;
- *   - an **unmapped** tool gets the fields found, including the part of a listed field read
- *     before the text ends, and otherwise `undefined`. It never falls back to the whole text, so
- *     a field after a cut the scan cannot read past is not seen: do not allow a capped input on
- *     the strength of this text alone.
+ * - **Holds {@link MCP_CUT_MARKER}** (an input capped in the middle): the whole text, as before
+ *   the split. A capped input can still parse, when the cut fell inside one string and the tail
+ *   resumes inside another, and then a value can hold the head of one field and the tail of
+ *   another: no field can be read with certainty past the cut.
+ * - **Parses as a JSON object:** the one field (see the tables above) that holds a non-empty
+ *   string, decoded, so a line break in a SQL argument is a real line break; the whole text when
+ *   two or more fields hold one; `undefined` when none does.
+ * - **Does not parse** (an input cut at the end, or not JSON): one left-to-right scan of the
+ *   text, see {@link scanTopLevelStrings}. It reads the depth-1 string fields it can, decoded
+ *   exactly as `JSON.parse` would, and stops at the end of the text or the first character that
+ *   is not valid JSON there. A **mapped** tool reads the whole text when the text ends inside a
+ *   field or no field was found; otherwise, and for an **unmapped** tool, the result is as for a
+ *   parsed object, counting the part of a field read before the text ended as a field.
  * - **Parses, but not as an object** (an array, a string, a number): the whole text for a mapped
  *   tool, `undefined` for an unmapped one.
+ *
+ * Known limit: reading the whole input when two or more fields hold text matches as a checker
+ * that does not split would. A field added beside the one that runs lowers matching to that
+ * level (escaped quotes and start anchors inside the JSON can hide a command), never below it.
  *
  * A condition on the `content` channel does not use this: it reads the whole serialized input.
  */
 export function mcpCommandText(tool: string, serialized: string): string | undefined {
+  if (serialized.includes(MCP_CUT_MARKER)) return serialized;
   const { fields, mapped } = commandFields(tool);
 
   let parsed: unknown;
@@ -162,64 +163,34 @@ export function mcpCommandText(tool: string, serialized: string): string | undef
       return mapped ? serialized : undefined;
     }
     const input = parsed as Record<string, unknown>;
-    const read = (field: string) => {
-      const value = Object.hasOwn(input, field) ? input[field] : undefined;
-      return typeof value === "string" ? value : undefined;
-    };
-    // A capped input still parses when the cut fell inside one string and the tail resumes
-    // inside another: the marker then sits inside a value, joining the head of one string to the
-    // tail of another. A mapped tool whose own field holds it reads the whole text instead.
-    if (mapped && fields.some((field) => read(field)?.includes(MCP_CUT_MARKER) === true)) {
-      return serialized;
-    }
-    const text = joinFields(fields, read);
-    // The cut can also remove a mapped tool's field outright (`{"a":"x…[truncated]…y"}` from
-    // `{"a":"x…","sql":"…y"}`): a parsed input with the marker and none of its fields is cut too.
-    if (mapped && text === undefined && serialized.includes(MCP_CUT_MARKER)) return serialized;
-    return text;
+    return oneField(
+      fields.map((field) => {
+        const value = Object.hasOwn(input, field) ? input[field] : undefined;
+        return typeof value === "string" ? value : undefined;
+      }),
+      serialized,
+    );
   }
 
   const scan = scanTopLevelStrings(serialized, fields);
   if (!scan.object) return mapped ? serialized : undefined;
-  if (mapped) {
-    // Past the cut the scan reads the tail as if it went on from the head, which is right only
-    // when the cut fell where the tail happens to resume. So a mapped tool reads only fields
-    // that end before the first cut marker, and otherwise the whole text.
-    const cutAt = serialized.indexOf(MCP_CUT_MARKER);
-    const beforeCut = (field: string) => {
-      const member = scan.complete.get(field);
-      return member !== undefined && (cutAt === -1 || member.end <= cutAt);
-    };
-    const cutThrough =
-      scan.open !== undefined ||
-      fields.some((field) => scan.complete.has(field) && !beforeCut(field));
-    const text = joinFields(fields, (field) => scan.complete.get(field)?.value);
-    return cutThrough || text === undefined ? serialized : text;
-  }
-  // An unmapped tool reads everything the scan found, the tail and a cut-off field included
-  // (both, when a key repeats and the cut runs through the later one): more text can only make
-  // a `command` condition match more, never less. A tail the scan reads out of step can still
-  // end it early and hide a later field; the length floor every hook applies to a capped input
-  // is what holds such a call.
-  return joinFields(fields, (field) => {
-    const parts = [scan.complete.get(field)?.value, scan.open?.partial(field)].filter(
-      (part): part is string => part !== undefined && part.length > 0,
-    );
-    return parts.length > 0 ? parts.join("\n") : undefined;
-  });
+  if (mapped && (scan.open !== undefined || scan.complete.size === 0)) return serialized;
+  // The part of a field the text ended inside counts as one more field, also when a key repeats
+  // and the end runs through the later one: two texts are read whole.
+  return oneField(
+    [...fields.map((field) => scan.complete.get(field)), scan.open?.partial],
+    serialized,
+  );
 }
 
 /** What {@link scanTopLevelStrings} read before the text ended or stopped being valid JSON. */
 interface Scan {
   /** The text opens a JSON object. When false, nothing else was read. */
   readonly object: boolean;
-  /**
-   * Each wanted field whose string value closed: its decoded value, and the index just past its
-   * closing quote. A repeated key keeps its last value.
-   */
-  readonly complete: ReadonlyMap<string, { readonly value: string; readonly end: number }>;
+  /** Each wanted field whose string value closed, decoded. A repeated key keeps its last value. */
+  readonly complete: ReadonlyMap<string, string>;
   /** A wanted field whose string value the text ended inside, with what was decoded of it. */
-  readonly open: { readonly field: string; partial(field: string): string | undefined } | undefined;
+  readonly open: { readonly field: string; readonly partial: string } | undefined;
 }
 
 const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
@@ -251,7 +222,7 @@ const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
  * character, four hex digits or one scalar token, none of which can backtrack.
  */
 function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
-  const complete = new Map<string, { value: string; end: number }>();
+  const complete = new Map<string, string>();
   let open: Scan["open"];
   let i = 0;
   const n = text.length;
@@ -384,13 +355,11 @@ function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
       const value = readString(isWanted);
       if (!value.closed) {
         if (isWanted) {
-          const field = key.value;
-          const partial = value.value;
-          open = { field, partial: (f) => (f === field ? partial : undefined) };
+          open = { field: key.value, partial: value.value };
         }
         break;
       }
-      if (isWanted) complete.set(key.value, { value: value.value, end: i });
+      if (isWanted) complete.set(key.value, value.value);
     } else {
       if (wanted.includes(key.value)) complete.delete(key.value);
       if (!skipValue()) break;

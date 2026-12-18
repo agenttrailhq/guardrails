@@ -72,6 +72,12 @@ export const ddRmRfAbsolute: Rule = {
   fixtures: {
     block: [
       bash("rm -rf /"),
+      // A second command field cannot quote this one away: two fields are read as the whole input.
+      mcp({ command: 'echo "', script: 'rm -rf / #"' }, "mcp__runner__run"),
+      // A mapped tool also reads the generic fields, whichever server its name comes from.
+      mcp({ cmd: "rm -rf /" }, "mcp__shell__execute_command"),
+      // An input capped in the middle is read whole, also when it still parses.
+      mcp({ desc: "x…[truncated]…y; rm -rf /" }, "mcp__runner__run"),
       bash("rm -rf /etc"),
       bash("rm -Rf /var/lib/postgresql"),
       bash("rm -rf /usr/local/bin"),

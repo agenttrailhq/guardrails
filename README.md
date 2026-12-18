@@ -497,15 +497,18 @@ starts with `mcp__`, which makes it `content`. A condition carrying `channel` ne
 Which arguments of an MCP call are its command text is data in this package, exported from both entry
 points:
 
-- `MCP_COMMAND_FIELDS` maps a tool to the fields that execute, keyed by the tool segment of
-  `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For example
-  `start_process` → `command`, `execute_sql` → `query`, `run_sql` → `sql`.
-- `MCP_GENERIC_COMMAND_FIELDS` (`command`, `cmd`, `sql`, `script`) is read on a tool the map does not list.
-- `mcpCommandText(tool, serializedInput)` returns the text a `command` condition reads: the listed fields
-  that hold a non-empty string, decoded and joined with a newline, or `undefined` when there are none. An
-  input that does not parse (one capped in the middle) is scanned instead, with the same decoding; a
-  mapped tool then falls back to the whole text unless its fields are complete before the cut, and an
-  unmapped tool never does. It is also exported alone, with the two tables, from
+- `MCP_GENERIC_COMMAND_FIELDS` (`command`, `cmd`, `sql`, `script`) is read on every MCP tool.
+- `MCP_COMMAND_FIELDS` adds the fields that execute on a tool with other names for them, keyed by the
+  tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
+  example `start_process` → `command`, `execute_sql` → `query` and `sql`, `run_sql` → `sql`. Two
+  servers can name different tools alike, which is why a mapped tool reads the generic fields as well.
+- `mcpCommandText(tool, serializedInput)` returns the text a `command` condition reads: the one field
+  that holds a non-empty string, decoded, or `undefined` when there is none. When two or more fields
+  hold text it returns the whole serialized input, so one field cannot change how another is read (a
+  quote opened in one and closed in the next would turn the command between into a quoted mention). An
+  input capped in the middle, which carries the `…[truncated]…` marker, is read whole too. An input cut
+  at the end, which does not parse, is scanned with the same decoding; a mapped tool reads the whole text
+  when the cut runs through its field. It is also exported alone, with the two tables, from
   `@agenttrail/guardrails/mcp`, which imports nothing.
 
 A `command` condition reads only those fields, so text an MCP call writes but does not run, such as an
@@ -513,17 +516,20 @@ issue description or a chat message, matches no command guardrail. A `content` c
 input. `block-hardcoded-secrets` is the one `content` guardrail, because a key leaks wherever it is
 written.
 
-Three limits follow:
+Four limits follow:
 
 1. **A command in a field with another name is not read.** An unmapped tool that runs a command from a
-   field such as `code`, `input` or `args`, or a database tool that keeps its statement in a `query`
-   field, gets no command guardrail. Map the tool, or hold the server by its label. A tool whose name
-   ends with a mapped tool's name after a server name holding `__` (`mcp__my__db__write_query`) reads
-   that tool's fields as well as the generic ones.
-2. **A capped input is read only in part.** An input over the checker's cap no longer parses; for a
-   tool the tables do not map, a command field after the cut may not be read. Do not allow a capped
-   input on the strength of the command text alone.
-3. **A checker that does not split the input reads all of it.** It then matches the words in any
+   field such as `code`, `input` or `args`, or a database tool with an unmapped name that keeps its
+   statement in a `query` field, gets no command guardrail. Map the tool, or hold the server by its
+   label. A tool whose name ends with a mapped tool's name after a server name holding `__`
+   (`mcp__my__db__write_query`) reads that tool's fields as well as the generic ones.
+2. **An input cut at the end is read only in part.** For an unmapped tool a command field after the
+   cut is not read. Do not allow a cut input on the strength of the command text alone.
+3. **A second command field brings back whole-input matching.** When two or more command fields hold
+   text, the whole serialized input is read, as by a checker that does not split. A field added
+   beside the one that runs therefore lowers matching to that level, where escaped quotes and start
+   anchors inside the JSON can hide a command, and never below it.
+4. **A checker that does not split the input reads all of it.** It then matches the words in any
    argument, exempts no quoted mention (JSON does not start with a carrier verb), and may miss a
    start-anchored pattern inside the JSON.
 

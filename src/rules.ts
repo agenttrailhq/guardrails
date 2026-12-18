@@ -11,7 +11,7 @@
  * The package ROOT cannot satisfy that: `index.ts` re-exports `./schema.js`, which
  * value-imports zod. So the guard imports `@agenttrail/guardrails/guardrails` — this
  * file — whose whole import graph is `./packs.js`, `./exemptions.js`, `./fixtures.js`,
- * `./mcp.js` and `./owasp.js` (all five plain data) plus a TYPE-only
+ * `./labels.js`, `./mcp.js` and `./owasp.js` (all six plain data) plus a TYPE-only
  * reference to `./schema.js`, which esbuild erases. Everyone else keeps using the
  * root and gets the schema with it.
  *
@@ -29,7 +29,9 @@
  * TYPE-only schema import. `corpus.test.ts` is what stops one from drifting.
  */
 
-import { inMessage } from "./fixtures.js";
+import { inMessage, MESSAGE_TOOL } from "./fixtures.js";
+import { labelAdmits, labelAlternatives } from "./labels.js";
+import { MCP_CUT_MARKER } from "./mcp.js";
 import { rules as agentContext } from "./packs/agent-context/index.js";
 import { rules as destructiveData } from "./packs/destructive-data/index.js";
 import { rules as exfiltration } from "./packs/exfiltration/index.js";
@@ -79,19 +81,6 @@ export type {
  */
 export * from "./stamp.js";
 
-/**
- * Whether a condition reads text on the `command` channel of an MCP call: it has a detail
- * matcher, its channel is `command` (stated, or by default because its label does not start
- * with `mcp__`), and its label can admit an MCP tool.
- */
-function readsMcpCommand(condition: MatchCondition): boolean {
-  if (condition.detail_contains === undefined && condition.detail_matches === undefined) {
-    return false;
-  }
-  const label = condition.label;
-  return channelOf(condition) === "command" && (label === undefined || label.includes("mcp__"));
-}
-
 /** A condition's channel: its own, else `content` when its label starts with `mcp__`. */
 function channelOf(condition: MatchCondition): "command" | "content" {
   return (
@@ -100,13 +89,39 @@ function channelOf(condition: MatchCondition): "command" | "content" {
   );
 }
 
+/** Whether a condition has a detail matcher and reads the `command` channel. */
+const readsCommand = (condition: MatchCondition): boolean =>
+  (condition.detail_contains !== undefined || condition.detail_matches !== undefined) &&
+  channelOf(condition) === "command";
+
+/**
+ * The MCP tool a guardrail's message fixtures are sent through: {@link MESSAGE_TOOL} when a
+ * condition that reads MCP command text admits it, else the first tool such a condition's label
+ * names, its `*` filled in. `undefined` when no condition reads MCP command text. Each message
+ * fixture's tool passes a label that reads command text, so the fixture is decided by
+ * `mcpCommandText` and not by the label alone.
+ */
+function messageTool(conditions: readonly MatchCondition[]): string | undefined {
+  const reading = conditions.filter(readsCommand);
+  if (reading.some((c) => labelAdmits(c.label, MESSAGE_TOOL))) return MESSAGE_TOOL;
+  for (const condition of reading) {
+    for (const alternative of labelAlternatives(condition.label ?? "")) {
+      if (!alternative.toLowerCase().startsWith("mcp__")) continue;
+      const tool = alternative.replaceAll("*", "chat");
+      if (labelAdmits(condition.label, tool)) return tool;
+    }
+  }
+  return undefined;
+}
+
 /**
  * A guardrail with one more `allow` fixture per command `block` fixture: the same text as the
  * body of a message ({@link inMessage}). A command guardrail reads only the fields of an MCP
  * call that execute, so a message that quotes the command it would block must not match.
  * Generated here, once, rather than written into each guardrail, so every command guardrail
  * proves it and a new one cannot leave it out. A guardrail with a condition on the `content`
- * channel is left as written: there the message is meant to match.
+ * channel is left as written: there the message is meant to match. So is a block fixture that
+ * holds {@link MCP_CUT_MARKER}: any input that carries it is read whole.
  */
 function withMessageFixtures(rule: Rule): Rule {
   const positives = [...(rule.match.any_of ?? []), ...(rule.match.all_of ?? [])];
@@ -115,12 +130,16 @@ function withMessageFixtures(rule: Rule): Rule {
       (c.detail_contains !== undefined || c.detail_matches !== undefined) &&
       channelOf(c) === "content",
   );
-  if (!positives.some(readsMcpCommand) || readsContent) {
-    return rule;
-  }
+  const tool = messageTool(positives);
+  if (tool === undefined || readsContent) return rule;
   const messages = [
-    ...new Set(rule.fixtures.block.flatMap((f) => ("command" in f ? [f.command] : []))),
-  ].map(inMessage);
+    ...new Set(
+      rule.fixtures.block.flatMap((f) =>
+        // A capped input is read whole by design, so quoting one in a message proves nothing.
+        "command" in f && !f.command.includes(MCP_CUT_MARKER) ? [f.command] : [],
+      ),
+    ),
+  ].map((command) => inMessage(command, tool));
   return { ...rule, fixtures: { ...rule.fixtures, allow: [...rule.fixtures.allow, ...messages] } };
 }
 
