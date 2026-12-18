@@ -512,7 +512,8 @@ points:
   object or in which no field is found. An empty list means the call has no command text. Text that does
   not parse is scanned with the same decoding as `JSON.parse`.
 - `mcpCommandText(tool, serializedInput)` is the single-string form: the one entry's text, `undefined`
-  for none, and the whole serialized input when two or more fields hold text.
+  for none, and the whole serialized input when two or more fields hold text. It is kept for
+  compatibility; read MCP calls with `mcpCommandTexts`.
 - All of these are also exported alone from `@agenttrail/guardrails/mcp`, which imports nothing.
 
 #### How an engine reads an MCP call
@@ -524,14 +525,27 @@ With no entry, evaluate it once with no command text, so only `content` conditio
 evaluate condition by condition across entries: an exemption that matches one field (an `echo` in
 `cmd`) would then exempt a command in another (`script`).
 
+Within one guardrail, an exemption reads the same channel as the condition it exempts. A `content`
+`none_of` beside a `command` arm would bring the cross-field exemption back, because `content` reads the
+whole input in every pass. No guardrail in this package does that: a test allows the `content` channel
+only on `block-hardcoded-secrets`, where every condition, its exemptions included, reads `content`.
+
 `whole` says which kind of text an entry is: `false` for one field's decoded value, read as a shell
 command; `true` for the serialized input, read whole because no field could be read on its own with
 certainty. Both are matched by the same conditions; the flag is there for an engine that reports or
 logs what it read.
 
-An engine that reads a single string uses `mcpCommandText` instead. A call with two or more command
-fields is then read whole, so a field added beside the one that runs lowers matching to that of a checker
-that does not split (see limit 5), never below it.
+Use `mcpCommandTexts`. An engine that still reads a single string with `mcpCommandText` reads a call
+with two or more command fields whole: a field added beside the one that runs lowers matching to that of a
+checker that does not split (see limit 5), never below it, and such a call can be falsely held (limit 3).
+
+#### Adopting this release
+
+Adopt `mcpCommandTexts`, and evaluate once per guardrail per text, in the same change that moves to this
+version. From this release `wt.protected-branch-push` reads MCP text with its shell patterns too, so an
+engine that reads the whole serialized input, as versions up to 0.2.19 did, holds any MCP call that names a
+protected branch in any argument, such as `{"command":"git push origin feat","branch":"main"}`. An engine
+on `mcpCommandText` holds such a call when two or more command fields hold text (limit 3).
 
 A `command` condition reads only those fields, so text an MCP call writes but does not run, such as an
 issue description or a chat message, matches no command guardrail. A `content` condition reads the whole
@@ -550,7 +564,9 @@ Five limits follow:
    Do not allow such an input on the strength of the command text alone.
 3. **An input read whole can make a push look protected.** On an input read whole (capped in the
    middle, cut at the end, or broken JSON), `wt.protected-branch-push` may hold a push because another
-   argument names a protected branch. Its only effect is a false hold.
+   argument names a protected branch. An engine that reads with `mcpCommandText` also reads whole a call
+   with two or more command fields, so it holds `{"command":"git push origin feat","cmd":"echo main"}`,
+   which `mcpCommandTexts` allows. Its only effect is a false hold.
 4. **A field named like a command field is read as one, whatever it holds.** A search tool named `query`
    has its search text read as SQL, and a `script` or `command` field that holds a description is read
    as a command. That is no more than a checker that does not split reads.
