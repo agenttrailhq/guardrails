@@ -485,8 +485,8 @@ In the same spirit as the rest of this file:
 
 A command guardrail's label admits `Bash`, `PowerShell` *and* any `mcp__*` tool. On an MCP call a
 condition on the `command` channel reads only the arguments that execute, so a command run through an MCP
-server (`{"command":"rm -rf /"}`) is caught, and a message, an issue description or a search query that
-only names one (`{"title":"fix the rm -rf / bug"}`) is not. The command field is read like a shell command,
+server (`{"command":"rm -rf /"}`) is caught, and a message or an issue description in another argument
+that only names one (`{"title":"fix the rm -rf / bug"}`) is not. The command field is read like a shell command,
 start anchors and quoted-mention exemptions included.
 
 A condition can say which text it reads with `channel`: `command` (the text a call runs) or `content`
@@ -497,8 +497,10 @@ starts with `mcp__`, which makes it `content`. A condition carrying `channel` ne
 Which arguments of an MCP call are its command text is data in this package, exported from both entry
 points:
 
-- `MCP_GENERIC_COMMAND_FIELDS` (`command`, `cmd`, `sql`, `script`) is read on every MCP tool.
-- `MCP_COMMAND_FIELDS` adds the fields that execute on a tool with other names for them, keyed by the
+- `MCP_GENERIC_COMMAND_FIELDS` (`command`, `cmd`, `sql`, `script`) is read on every MCP tool. Only a
+  top-level field whose value is a string is read, its name matched exactly: a nested field, an array
+  value or a name in another case is not.
+- `MCP_COMMAND_FIELDS` adds the top-level fields that execute on a tool with other names for them, keyed by the
   tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
   example `start_process` → `command`, `execute_sql` → `query` and `sql`, `run_sql` → `sql`. Two
   servers can name different tools alike, which is why a mapped tool reads the generic fields as well.
@@ -516,20 +518,24 @@ issue description or a chat message, matches no command guardrail. A `content` c
 input. `block-hardcoded-secrets` is the one `content` guardrail, because a key leaks wherever it is
 written.
 
-Four limits follow:
+Five limits follow:
 
 1. **A command in a field with another name is not read.** An unmapped tool that runs a command from a
    field such as `code`, `input` or `args`, or a database tool with an unmapped name that keeps its
    statement in a `query` field, gets no command guardrail. Map the tool, or hold the server by its
    label. A tool whose name ends with a mapped tool's name after a server name holding `__`
    (`mcp__my__db__write_query`) reads that tool's fields as well as the generic ones.
-2. **An input cut at the end is read only in part.** For an unmapped tool a command field after the
-   cut is not read. Do not allow a cut input on the strength of the command text alone.
+2. **An input cut at the end is read only in part.** A field the cut runs through is read as the whole
+   text, but for an unmapped tool a command field after the cut is not read. Do not allow a cut input on
+   the strength of the command text alone.
 3. **A second command field brings back whole-input matching.** When two or more command fields hold
    text, the whole serialized input is read, as by a checker that does not split. A field added
    beside the one that runs therefore lowers matching to that level, where escaped quotes and start
    anchors inside the JSON can hide a command, and never below it.
-4. **A checker that does not split the input reads all of it.** It then matches the words in any
+4. **A field named like a command field is read as one, whatever it holds.** A search tool named `query`
+   has its search text read as SQL, and a `script` or `command` field that holds a description is read
+   as a command. That is no more than a checker that does not split reads.
+5. **A checker that does not split the input reads all of it.** It then matches the words in any
    argument, exempts no quoted mention (JSON does not start with a carrier verb), and may miss a
    start-anchored pattern inside the JSON.
 

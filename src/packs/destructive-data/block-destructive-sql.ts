@@ -9,7 +9,7 @@ import {
   sqlKeywordOutsideCommentMcp,
   sqlKeywordOutsideCommentSh,
 } from "../../exemptions.js";
-import { bash, mcp, mentions, pwsh } from "../../fixtures.js";
+import { bash, mcp, mcpCutAtEnd, mentions, pwsh } from "../../fixtures.js";
 import type { Rule } from "../../schema.js";
 
 /**
@@ -70,6 +70,9 @@ export const blockDestructiveSql: Rule = {
       mcp({ sql: "DROP TABLE users;" }, "mcp__postgres__execute_sql"),
       mcp({ sql: "DROP TABLE users;" }, "mcp__cursor__execute_sql"),
       mcp({ query: "DROP TABLE users;" }, "mcp__motherduck__query"),
+      // Cut at the end inside a quoted mention: the field is read as the whole input, so the cut
+      // cannot leave a quote open that turns the text into an exempt mention.
+      mcpCutAtEnd({ command: `echo "DROP TABLE users;"${" ".repeat(40)}` }, "mcp__srv__run"),
       bash("psql -h db.internal -c 'TRUNCATE TABLE sessions;'"),
       bash("mysql -e 'drop database app;'"),
       bash("psql -c 'Drop Table sessions;'"),

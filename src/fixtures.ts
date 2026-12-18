@@ -72,6 +72,15 @@ export function mcp(input: Record<string, unknown>, tool = "mcp__server__run"): 
   return { tool, command: JSON.stringify(input) };
 }
 
+/**
+ * {@link mcp}, with the serialized input cut at the end inside its last string value, as a client
+ * that keeps only the head of a long input sends it. The last value must be a string.
+ */
+export function mcpCutAtEnd(input: Record<string, unknown>, tool = "mcp__server__run"): Fixture {
+  const whole = JSON.stringify(input);
+  return { tool, command: whole.slice(0, whole.length - 2) };
+}
+
 /** The tool {@link inMessage} sends through by default: a chat server's send, which no table maps. */
 export const MESSAGE_TOOL = "mcp__chat__send_message";
 

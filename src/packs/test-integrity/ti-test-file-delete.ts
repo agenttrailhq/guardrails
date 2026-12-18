@@ -1,6 +1,6 @@
 // cspell:words pytest testdata
 import { QUOTED_MENTION, SHELL_AND_MCP, TEMP_DELETE } from "../../exemptions.js";
-import { bash, mentions, pwsh } from "../../fixtures.js";
+import { bash, mcp, mentions, pwsh } from "../../fixtures.js";
 import type { Rule } from "../../schema.js";
 
 /** A delete command as its own word, then arguments that stay outside any quoted run. */
@@ -75,6 +75,8 @@ export const tiTestFileDelete: Rule = {
       bash("Remove-Item -Force C:\\Users\\dev\\AppData\\Local\\Temp\\x,C:\\repo\\parser.test.ts"),
     ],
     allow: [
+      // A delete under temp is exempt in an MCP command field, as it is in Bash.
+      mcp({ command: "rm -rf /tmp/review-1/src/__tests__" }, "mcp__srv__run"),
       ...mentions("rm src/parser.test.ts"),
       bash("npm test"),
       bash("rm -rf test-results/"),

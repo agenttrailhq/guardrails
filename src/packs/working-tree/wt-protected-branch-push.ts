@@ -1,5 +1,5 @@
 // cspell:words uction nrtf nnrt
-import { QUOTED_MENTION } from "../../exemptions.js";
+import { QUOTED_MENTION, SHELL_AND_MCP } from "../../exemptions.js";
 import { bash, mcp, mentions, pwsh } from "../../fixtures.js";
 import type { MatchCondition, Rule } from "../../schema.js";
 
@@ -103,7 +103,9 @@ export const wtProtectedBranchPush: Rule = {
     'Holds a `git push` whose destination, written on the command line, is a protected branch: `main`, `master`, `trunk`, `production`, `prod` or a `release/` branch. It reads the destination of every refspec after the remote: a bare name, the right side of `src:dst`, `refs/heads/<name>` or `heads/<name>`, a quoted name and a brace list item. It also holds a push that deletes one of those branches on the remote (`:main`, `--delete main`, `-d main`), a push of every matching branch (a lone `:`), a refspec with a `*` wildcard, and `--all`, `--branches` and `--mirror`. The first argument is the remote and is never read as a branch, so `git push production feature/x` is not held; when `--repo=<remote>` names the remote, every argument is read. Any number of flags may come before the remote, each up to 200 characters, and any words between `git` and `push`. A global flag between `git` and `push` is tolerated, with a quoted value too (`git -C "<dir with spaces>" push`, `git --no-pager push`), as are `git.exe`, a backslash-newline continuation anywhere in the command (on MCP, not between flags before the remote), a serialized tab or line break where a blank is expected, a backslash before the name (`\\master`) and ANSI-C quoting (`$\'main\'`). Force-pushes are blocked by block-force-push. Held for approval rather than blocked, because some teams push to the default branch directly. Turn it off with `agenttrail-guard guardrails disable wt.protected-branch-push`. Over-matches, held anyway: `--dry-run`; a protected name given as the value of a push option or of `--repo` (`-o main`, `--repo main`); on MCP, a remote named like a protected branch (`git push main feature/x`), because MCP input is read without skipping the remote; a heredoc that writes such a push into a script; any refspec with a `*`, even one that cannot match a protected name; and a name in another case (`HEAD:Main`), because names are matched in any case. A push whose destination is not on the line (`git push`, `git push origin`, `git push origin HEAD`) pushes the current branch, which this pattern cannot see: the hook holds it by reading the branch checked out in the repository. It does not hold a destination given as a variable or a substitution; a branch name split by quotes or a backslash (`ma"in"`, `ma\\in`); a name built by a brace list (`{x,ma}in`) or a quoted brace item; a quoted `git` or `push` word; a destination written with a suffix git resolves to the same branch (`HEAD:main~0`, `HEAD:main/`), `--delete=main`, on MCP a `release/` branch written with `refs/heads/` and a path holding a `git` word between `git` and `push` (`-C ~/git/app`), a `git` word that is not followed by a blank or a quote, `hub push`, `git subtree push`, an alias, a push set up in git configuration, and a push through the hosting provider\'s API. A quoted MENTION is not a use: a search, a `git commit -m` message, an `echo` or a `curl --data` body that only names this command is left alone. That holds only while every shell metacharacter stays inside the quotes, so `git commit -m "x" && …` is still caught; and the carrier must be the first word, so `sudo grep …` is not exempt.',
   match: {
     any_of: [
-      ...conditions("{Bash,PowerShell}", patterns("shell")),
+      // An MCP command field arrives decoded, so the shell patterns read it as they read Bash. The
+      // MCP patterns read the serialized form an MCP call is read in when it is read whole.
+      ...conditions(SHELL_AND_MCP, patterns("shell")),
       ...conditions("mcp__*", patterns("mcp")),
     ],
     none_of: [...QUOTED_MENTION],
@@ -127,6 +129,12 @@ export const wtProtectedBranchPush: Rule = {
       bash('git push origin "main"'),
       bash("git push origin 'main'"),
       bash("git push origin {main,dev}"),
+      // An MCP command field is decoded, so a quoted brace item or a quoted name before a comma is
+      // read as it is in Bash, whichever field carries it.
+      mcp({ command: 'git push origin {"dev",main}' }, "mcp__srv__run"),
+      mcp({ command: 'git push origin "feat",main' }, "mcp__srv__run"),
+      mcp({ query: 'git push origin {"dev",main}' }, "mcp__db__execute_sql"),
+      mcp({ input: 'git push origin {"dev",main}' }, "mcp__dc__interact_with_process"),
       bash("git push origin dev main"),
       bash("git push upstream main --tags"),
       bash("git push https://github.com/o/r.git main"),

@@ -143,8 +143,9 @@ import type { MatchCondition } from "./schema.js";
  * The label admits a tool; the `command` channel decides which text is read. On an MCP
  * call that is only the fields that execute (`mcpCommandText` in `mcp.ts`): a `command`,
  * `cmd`, `sql` or `script` field, or a field `MCP_COMMAND_FIELDS` lists for the tool. A call
- * with two or more of them, or one capped in the middle, is read whole. A message, a ticket
- * body or a search query runs nothing, so these guardrails do not read it. The command an MCP tool runs is read like a shell command, the `none_of`
+ * with two or more of them, or one capped in the middle, is read whole. A message or a ticket
+ * body in another argument runs nothing, so these guardrails do not read it. The command an MCP
+ * tool runs is read like a shell command, the `none_of`
  * exemptions included: a quoted mention such as `git commit -m "…"` sent to a terminal
  * server is exempt, as it is in `Bash`.
  *
@@ -457,13 +458,14 @@ const WIN_TEMP_TARGET = `(?!\\S*\\.\\.)${WIN_TEMP_ROOT}(?:\\\\${WIN_TEMP_SEG}){1
  * `TMPDIR` set to a folder that is not temp, are still exempt. Patterns are matched
  * without regard to case, so `/TMP/x` is exempt too, which on a case-sensitive file system is a
  * folder other than `/tmp`. A `cd` into temp followed by a relative delete, a quoted target, a
- * glob, any name containing `..`, an MCP tool's input, and two temp deletes chained in one command
- * are not exempt, because the text does not show the target strictly under temp.
+ * glob, any name containing `..`, an MCP call read as its whole input (two command fields, or a
+ * capped input), and two temp deletes chained in one command are not exempt, because the text does not show the target strictly under temp.
  */
 export const TEMP_DELETE: readonly MatchCondition[] = [
   {
+    // MCP too: a command field reaches the guardrails decoded, as a shell command.
     kind: "execute_tool",
-    label: "Bash",
+    label: "{Bash,mcp__*}",
     detail_matches: [
       `^\\s*(?:rm|unlink)(?:[ \\t]+-{1,2}[a-z][a-z-]{0,24}){0,8}(?:[ \\t]+--)?(?:[ \\t]+${SHELL_TEMP_TARGET}){1,12}[ \\t]*$`,
     ],
@@ -474,7 +476,7 @@ export const TEMP_DELETE: readonly MatchCondition[] = [
     // Flags only after `Remove-Item`, `ri` or `rm`, and single-dash only: `cmd`'s `del` and `rd`
     // read `-s` as a file name, and PowerShell binds an unknown `--name` as a path.
     kind: "execute_tool",
-    label: "{Bash,PowerShell}",
+    label: SHELL_AND_MCP,
     detail_matches: [
       `^\\s*(?:(?:remove-item|ri|rm)(?:[ \\t]+-[a-z][a-z-]{0,24}){0,8}|del|rd|rmdir)(?:[ \\t]+${WIN_TEMP_TARGET}){1,12}[ \\t]*$`,
     ],
