@@ -504,14 +504,34 @@ points:
   tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
   example `start_process` → `command`, `execute_sql` → `query` and `sql`, `run_sql` → `sql`. Two
   servers can name different tools alike, which is why a mapped tool reads the generic fields as well.
-- `mcpCommandText(tool, serializedInput)` returns the text a `command` condition reads: the one field
-  that holds a non-empty string, decoded, or `undefined` when there is none. When two or more fields
-  hold text it returns the whole serialized input, so one field cannot change how another is read (a
-  quote opened in one and closed in the next would turn the command between into a quoted mention). An
-  input capped in the middle, which carries the `…[truncated]…` marker, is read whole too. An input cut
-  at the end, which does not parse, is scanned with the same decoding; a mapped tool reads the whole text
-  when the cut runs through its field. It is also exported alone, with the two tables, from
-  `@agenttrail/guardrails/mcp`, which imports nothing.
+- `mcpCommandTexts(tool, serializedInput)` returns the texts `command` conditions read: one entry per
+  field that holds a non-empty string, its value decoded, as `{ text, whole: false, field }`. Where no
+  field can be read on its own, the one entry is the whole serialized input, `{ text, whole: true }`:
+  an input capped in the middle (it carries the `…[truncated]…` marker), one that stops before its
+  top-level object closes (cut at the end, or broken JSON), and on a mapped tool an input that is not an
+  object or in which no field is found. An empty list means the call has no command text. Text that does
+  not parse is scanned with the same decoding as `JSON.parse`.
+- `mcpCommandText(tool, serializedInput)` is the single-string form: the one entry's text, `undefined`
+  for none, and the whole serialized input when two or more fields hold text.
+- All of these are also exported alone from `@agenttrail/guardrails/mcp`, which imports nothing.
+
+#### How an engine reads an MCP call
+
+Evaluate each guardrail once per entry of `mcpCommandTexts`, with every `command` condition of that
+guardrail, its `none_of` exemptions included, reading that entry's text, and every `content` condition
+reading the whole serialized input. The guardrail matches the call when it matches for any one entry.
+With no entry, evaluate it once with no command text, so only `content` conditions can match. Never
+evaluate condition by condition across entries: an exemption that matches one field (an `echo` in
+`cmd`) would then exempt a command in another (`script`).
+
+`whole` says which kind of text an entry is: `false` for one field's decoded value, read as a shell
+command; `true` for the serialized input, read whole because no field could be read on its own with
+certainty. Both are matched by the same conditions; the flag is there for an engine that reports or
+logs what it read.
+
+An engine that reads a single string uses `mcpCommandText` instead. A call with two or more command
+fields is then read whole, so a field added beside the one that runs lowers matching to that of a checker
+that does not split (see limit 5), never below it.
 
 A `command` condition reads only those fields, so text an MCP call writes but does not run, such as an
 issue description or a chat message, matches no command guardrail. A `content` condition reads the whole
@@ -525,13 +545,12 @@ Five limits follow:
    statement in a `query` field, gets no command guardrail. Map the tool, or hold the server by its
    label. A tool whose name ends with a mapped tool's name after a server name holding `__`
    (`mcp__my__db__write_query`) reads that tool's fields as well as the generic ones.
-2. **An input cut at the end is read only in part.** A field the cut runs through is read as the whole
-   text, but for an unmapped tool a command field after the cut is not read. Do not allow a cut input on
-   the strength of the command text alone.
-3. **A second command field brings back whole-input matching.** When two or more command fields hold
-   text, the whole serialized input is read, as by a checker that does not split. A field added
-   beside the one that runs therefore lowers matching to that level, where escaped quotes and start
-   anchors inside the JSON can hide a command, and never below it.
+2. **An input whose fields cannot be read on their own is read whole.** An input capped in the middle,
+   cut at the end or broken is read as one text, as a checker that does not split reads it (limit 5).
+   Do not allow such an input on the strength of the command text alone.
+3. **An input read whole can make a push look protected.** On an input read whole (capped in the
+   middle, cut at the end, or broken JSON), `wt.protected-branch-push` may hold a push because another
+   argument names a protected branch. Its only effect is a false hold.
 4. **A field named like a command field is read as one, whatever it holds.** A search tool named `query`
    has its search text read as SQL, and a `script` or `command` field that holds a description is read
    as a command. That is no more than a checker that does not split reads.

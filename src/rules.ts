@@ -99,7 +99,7 @@ const readsCommand = (condition: MatchCondition): boolean =>
  * condition that reads MCP command text admits it, else the first tool such a condition's label
  * names, its `*` filled in. `undefined` when no condition reads MCP command text. Each message
  * fixture's tool passes a label that reads command text, so the fixture is decided by
- * `mcpCommandText` and not by the label alone.
+ * `mcpCommandTexts` and not by the label alone.
  */
 function messageTool(conditions: readonly MatchCondition[]): string | undefined {
   const reading = conditions.filter(readsCommand);

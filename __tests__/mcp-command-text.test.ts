@@ -8,7 +8,7 @@
  * different form from a whole one. The property test at the bottom checks that.
  */
 import { describe, expect, it } from "vitest";
-import { MCP_COMMAND_FIELDS, MCP_CUT_MARKER, mcpCommandText } from "../src/mcp.js";
+import { MCP_COMMAND_FIELDS, MCP_CUT_MARKER, mcpCommandText, mcpCommandTexts } from "../src/mcp.js";
 
 const RUN = "mcp__server__run";
 const PG = "mcp__postgres__query";
@@ -235,6 +235,55 @@ describe("a closed object followed by more text, which does not parse", () => {
   it("keeps the last of a repeated key, as JSON.parse does", () => {
     expect(mcpCommandText(RUN, '{"command":"one","command":"two"} x')).toBe("two");
     expect(mcpCommandText(RUN, '{"command":"one","command":5} x')).toBe(undefined);
+  });
+});
+
+describe("mcpCommandTexts", () => {
+  const field = (text: string, name: string) => ({ text, whole: false, field: name });
+
+  it("returns each field on its own, decoded, in table order", () => {
+    const two = json({ script: 'rm -rf / #"', command: 'echo "' });
+    expect(mcpCommandTexts(RUN, two)).toEqual([
+      field('echo "', "command"),
+      field('rm -rf / #"', "script"),
+    ]);
+    expect(mcpCommandText(RUN, two)).toBe(two);
+    expect(mcpCommandTexts(PG, json({ sql: "BEGIN;\nDROP TABLE t;", note: "x" }))).toEqual([
+      field("BEGIN;\nDROP TABLE t;", "sql"),
+    ]);
+  });
+
+  it("returns a single field that looks like JSON as a field, not as the whole input", () => {
+    const text = '{"a":1}; git push origin {"dev",main}';
+    expect(mcpCommandTexts(RUN, json({ command: text }))).toEqual([field(text, "command")]);
+  });
+
+  it("returns the whole input as the one entry wherever no field can be read on its own", () => {
+    const whole = (text: string) => [{ text, whole: true }];
+    const capped = json({ desc: `x${MCP_CUT_MARKER}y; rm -rf /` });
+    expect(mcpCommandTexts(RUN, capped)).toEqual(whole(capped));
+    const cut = json({ command: "rm -rf /tmp/a", cmd: "rm -rf /home" }).slice(0, 30);
+    expect(mcpCommandTexts(RUN, cut)).toEqual(whole(cut));
+    expect(mcpCommandTexts(PG, json(["DROP TABLE t;"]))).toEqual(whole(json(["DROP TABLE t;"])));
+    expect(mcpCommandTexts(START, '{"note":"x"} junk')).toEqual(whole('{"note":"x"} junk'));
+  });
+
+  it("returns no text for a call with no command field", () => {
+    expect(mcpCommandTexts(SEND, json({ to: "s1", message: "rm -rf /" }))).toEqual([]);
+    expect(mcpCommandTexts(RUN, json(["rm -rf /"]))).toEqual([]);
+    expect(mcpCommandTexts(RUN, json({ command: "", cmd: 5 }))).toEqual([]);
+  });
+
+  it("agrees with mcpCommandText wherever that reads one text", () => {
+    for (const input of [
+      json({ command: "ls" }),
+      json({ sql: "DROP TABLE t;" }),
+      json({ message: "hi" }),
+      `${json({ command: "ls" })} x`,
+    ]) {
+      const texts = mcpCommandTexts(RUN, input);
+      if (texts.length <= 1) expect(mcpCommandText(RUN, input)).toBe(texts[0]?.text);
+    }
   });
 });
 

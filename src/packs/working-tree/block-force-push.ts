@@ -1,5 +1,5 @@
 import { LEADING_FLAGS, QUOTED_MENTION } from "../../exemptions.js";
-import { bash, mcpCutAtEnd, mentions } from "../../fixtures.js";
+import { bash, mcp, mcpCutAtEnd, mentions } from "../../fixtures.js";
 import type { Rule } from "../../schema.js";
 
 /**
@@ -32,6 +32,8 @@ export const blockForcePush: Rule = {
   fixtures: {
     block: [
       bash("git push origin main --force"),
+      // A harmless second command field changes nothing: each field is read on its own.
+      mcp({ command: 'git push origin "+main"', cmd: "echo ok" }, "mcp__srv__run"),
       // Cut at the end inside a quoted mention: the field is read as the whole input, so the cut
       // cannot leave a quote open that turns the text into an exempt mention.
       mcpCutAtEnd(

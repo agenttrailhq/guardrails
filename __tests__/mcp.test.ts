@@ -207,7 +207,7 @@ describe("the generated message fixtures", () => {
     expect(readsMcp.length).toBe(69);
     expect(
       readsMcp.filter((rule) => positives(rule).some((c) => c.label === SHELL_AND_MCP)).length,
-    ).toBe(62);
+    ).toBe(63);
     expect(readsMcp.map((rule) => rule.id)).toContain("wt.protected-branch-push");
     for (const rule of readsMcp) {
       const commands = new Set(
@@ -221,9 +221,9 @@ describe("the generated message fixtures", () => {
     }
   });
 
-  it("total 1,278, through the chat tool unless a guardrail reads only other MCP tools", () => {
+  it("total 1,295, through the chat tool unless a guardrail reads only other MCP tools", () => {
     const all = RULES.flatMap(messages);
-    expect(all.length).toBe(1278);
+    expect(all.length).toBe(1295);
     const others = RULES.filter((rule) => messages(rule).some((f) => f.tool !== MESSAGE_TOOL));
     expect(others.map((rule) => rule.id)).toEqual(["dd.sql-unscoped-write"]);
     expect(messages(others[0]!).every((f) => f.tool === "mcp__chat__query")).toBe(true);

@@ -9,8 +9,10 @@
  * `detail_matches` is compiled with the `i` flag, `detail_contains` is case-sensitive, label and
  * file globs are picomatch with `dot` and `nocase`, and a file path is also matched with its `.`
  * and `..` segments resolved. On an MCP call a condition on the `content` channel reads the
- * serialized input and one on the `command` channel reads `mcpCommandText` of it; a condition
- * with no `channel` reads `content` when its label starts with `mcp__`, else `command`.
+ * serialized input, and the guardrail is evaluated once per text `mcpCommandTexts` returns, its
+ * `command` conditions reading that text: it matches the call when it matches any one text (or,
+ * with no command text, once with none). A condition with no `channel` reads `content` when its
+ * label starts with `mcp__`, else `command`.
  */
 import { posix } from "node:path";
 import picomatch from "picomatch";
@@ -18,7 +20,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Fixture,
   type MatchCondition,
-  mcpCommandText,
+  mcpCommandTexts,
   RULES,
   type Rule,
 } from "../src/index.js";
@@ -49,22 +51,33 @@ function toCall(fixture: Fixture): Call {
     : { tool: fixture.tool, command: fixture.command, paths: [] };
 }
 
-/** The text a condition's detail matchers read on `call`, by its channel. */
-function channelText(condition: MatchCondition, call: Call): string | undefined {
-  if (call.command === undefined || !call.tool.toLowerCase().startsWith("mcp__")) {
-    return call.command;
-  }
+const isMcp = (call: Call) => call.tool.toLowerCase().startsWith("mcp__");
+
+/**
+ * The text a condition's detail matchers read on `call`, by its channel: on an MCP call a
+ * `command` condition reads `commandText`, one of the texts `mcpCommandTexts` returned.
+ */
+function channelText(
+  condition: MatchCondition,
+  call: Call,
+  commandText: string | undefined,
+): string | undefined {
+  if (call.command === undefined || !isMcp(call)) return call.command;
   const channel =
     condition.channel ??
     (condition.label?.toLowerCase().startsWith("mcp__") ? "content" : "command");
-  return channel === "content" ? call.command : mcpCommandText(call.tool, call.command);
+  return channel === "content" ? call.command : commandText;
 }
 
-function conditionMatches(condition: MatchCondition, call: Call): boolean {
+function conditionMatches(
+  condition: MatchCondition,
+  call: Call,
+  commandText: string | undefined,
+): boolean {
   if (condition.kind.toLowerCase() !== "execute_tool") return false;
   if (condition.label !== undefined && !picomatch(condition.label, GLOB)(call.tool)) return false;
 
-  const text = channelText(condition, call);
+  const text = channelText(condition, call, commandText);
   if (condition.detail_contains !== undefined) {
     if (text === undefined || !condition.detail_contains.every((part) => text.includes(part))) {
       return false;
@@ -85,13 +98,25 @@ function conditionMatches(condition: MatchCondition, call: Call): boolean {
   return true;
 }
 
-function ruleMatches(rule: Rule, fixture: Fixture): boolean {
-  const call = toCall(fixture);
+/** The guardrail against one command text: every condition, the exemptions included, reads it. */
+function ruleMatchesText(rule: Rule, call: Call, commandText: string | undefined): boolean {
   const { any_of, all_of, none_of } = rule.match;
-  const test = (condition: MatchCondition) => conditionMatches(condition, call);
+  const test = (condition: MatchCondition) => conditionMatches(condition, call, commandText);
   if (any_of !== undefined && !any_of.some(test)) return false;
   if (all_of !== undefined && !all_of.every(test)) return false;
   return !(none_of ?? []).some(test);
+}
+
+/**
+ * Once per rule per text, never once per condition: an exemption that matches one field must
+ * not exempt a command in another.
+ */
+function ruleMatches(rule: Rule, fixture: Fixture): boolean {
+  const call = toCall(fixture);
+  if (call.command === undefined || !isMcp(call)) return ruleMatchesText(rule, call, call.command);
+  const texts = mcpCommandTexts(call.tool, call.command);
+  if (texts.length === 0) return ruleMatchesText(rule, call, undefined);
+  return texts.some(({ text }) => ruleMatchesText(rule, call, text));
 }
 
 describe("every guardrail's fixtures, through its match", () => {
