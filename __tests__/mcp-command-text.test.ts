@@ -133,13 +133,20 @@ describe("an input cut at the end, which does not parse", () => {
     expect(mcpCommandText(RUN, cut)).toBe("rm -rf $DIR");
   });
 
-  it("reads the part of an unmapped tool's field before the end, but the whole text on a mapped one", () => {
+  it("reads the whole text on every tool when the text ends inside a field", () => {
     const cut = capHead(json({ command: `rm -rf / ${pad(9000)}` }));
-    expect(mcpCommandText(RUN, cut)?.startsWith("rm -rf / x")).toBe(true);
+    expect(mcpCommandText(RUN, cut)).toBe(cut);
     expect(mcpCommandText(START, cut)).toBe(cut);
     expect(mcpCommandText(RUN, capHead(json({ message: `rm -rf / ${pad(9000)}` })))).toBe(
       undefined,
     );
+  });
+
+  it("does not read a quoted mention the cut left open as one", () => {
+    const cut = JSON.stringify({
+      command: `echo "rm -rf /"${" ".repeat(8300)}; rm -rf /home`,
+    }).slice(0, 8192);
+    expect(mcpCommandText(RUN, cut)).toBe(cut);
   });
 
   it("reads the whole text on a mapped tool with no field before the end", () => {
@@ -197,10 +204,14 @@ describe("an input cut at the end, which does not parse", () => {
     expect(mcpCommandText(RUN, overwritten)).toBe(undefined);
   });
 
-  it("stops at a raw control character or a bad escape, as JSON.parse would refuse them", () => {
-    expect(mcpCommandText(RUN, '{"command":"a\u0001b","x":1')).toBe("a");
-    expect(mcpCommandText(RUN, '{"command":"a\\qb","x":1')).toBe("a");
-    expect(mcpCommandText(RUN, '{"command":"a\\u12","x":1')).toBe("a");
+  it("stops inside a field at a raw control character or a bad escape, and reads the whole text", () => {
+    for (const text of [
+      '{"command":"a\u0001b","x":1',
+      '{"command":"a\\qb","x":1',
+      '{"command":"a\\u12","x":1',
+    ]) {
+      expect(mcpCommandText(RUN, text)).toBe(text);
+    }
   });
 
   it("refuses a bracket that closes the wrong container", () => {

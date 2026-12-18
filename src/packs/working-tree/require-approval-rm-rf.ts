@@ -172,7 +172,6 @@ export const requireApprovalRmRf: Rule = {
       bash("rm -rf /tmp/a && rm -rf /srv/data"),
       bash('rm -rf "$TMPDIR/x"'),
       bash("rm -rf /tmp-old/x"),
-      mcp({ command: "rm -rf /tmp/review" }),
       // A temp variable that may be unset, and every way the shell can turn text into `..`.
       bash("rm -rf $TMPDIR/review"),
       bash(`rm -rf \${TMPDIR}/review/`),
@@ -263,6 +262,8 @@ export const requireApprovalRmRf: Rule = {
       bash('bash -c "rm -r -f node_modules"'),
       mcp({ command: "rm -r -f node_modules" }),
       // Clearing a throwaway checkout inside the system temp folder.
+      // The same in an MCP command field, which is read as a shell command.
+      mcp({ command: "rm -rf /tmp/review" }),
       bash(`rm -rf \${TMPDIR:?}/review`),
       bash(`rm -rf \${TMPDIR:?}/a \${TMPDIR:?}/b`),
       bash("rm -rf /tmp/review-1"),

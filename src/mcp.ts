@@ -8,9 +8,10 @@
  * A condition on the `command` channel (see `CHANNELS` in `schema.ts`) reads only the text a
  * call runs. For `Bash` and `PowerShell` that is the whole command. For an MCP call it is the
  * argument fields that execute: the generic fields `MCP_GENERIC_COMMAND_FIELDS` on every tool,
- * plus the fields `MCP_COMMAND_FIELDS` lists for the tool. Free text such as a ticket
- * description, a chat message or a search query is never read. When more than one of those
- * fields holds text, the call's whole serialized input is read instead (see `mcpCommandText`).
+ * plus the fields `MCP_COMMAND_FIELDS` lists for the tool, each a top-level string. Other
+ * arguments, such as a ticket description or a chat message, are not read; a field with one of
+ * those names is, whatever it holds. When more than one of those fields holds text, the call's
+ * whole serialized input is read instead (see `mcpCommandText`).
  *
  * A condition on the `content` channel reads the call's whole serialized input either way.
  *
@@ -71,7 +72,8 @@ export const MCP_CUT_MARKER = "…[truncated]…";
 
 /** The tool segment of `mcp__<server>__<tool>`: everything after the second `__`. */
 function toolSegment(tool: string): string | undefined {
-  if (!tool.startsWith("mcp__")) return undefined;
+  // Case ignored, as a label glob ignores it.
+  if (!tool.toLowerCase().startsWith("mcp__")) return undefined;
   const second = tool.indexOf("__", 5);
   if (second === -1 || second + 2 >= tool.length) return undefined;
   return tool.slice(second + 2);
@@ -134,9 +136,9 @@ function oneField(values: readonly (string | undefined)[], serialized: string): 
  * - **Does not parse** (an input cut at the end, or not JSON): one left-to-right scan of the
  *   text, see {@link scanTopLevelStrings}. It reads the depth-1 string fields it can, decoded
  *   exactly as `JSON.parse` would, and stops at the end of the text or the first character that
- *   is not valid JSON there. A **mapped** tool reads the whole text when the text ends inside a
- *   field or no field was found; otherwise, and for an **unmapped** tool, the result is as for a
- *   parsed object, counting the part of a field read before the text ended as a field.
+ *   is not valid JSON there. Every tool reads the whole text when the text ends inside one of
+ *   its fields, and a mapped tool also when no field was found; otherwise the result is as for a
+ *   parsed object.
  * - **Parses, but not as an object** (an array, a string, a number): the whole text for a mapped
  *   tool, `undefined` for an unmapped one.
  *
@@ -174,11 +176,12 @@ export function mcpCommandText(tool: string, serialized: string): string | undef
 
   const scan = scanTopLevelStrings(serialized, fields);
   if (!scan.object) return mapped ? serialized : undefined;
-  if (mapped && (scan.open !== undefined || scan.complete.size === 0)) return serialized;
-  // The part of a field the text ended inside counts as one more field, also when a key repeats
-  // and the end runs through the later one: two texts are read whole.
+  // A field the text ended inside is read whole on every tool: its partial value can end inside
+  // a quote, and a command that a quote opens and the cut never closes reads as a quoted mention.
+  if (scan.open !== undefined) return serialized;
+  if (mapped && scan.complete.size === 0) return serialized;
   return oneField(
-    [...fields.map((field) => scan.complete.get(field)), scan.open?.partial],
+    fields.map((field) => scan.complete.get(field)),
     serialized,
   );
 }

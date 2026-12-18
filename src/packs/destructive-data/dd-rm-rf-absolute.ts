@@ -10,7 +10,7 @@ import {
   SHELL_AND_MCP,
   TEMP_DELETE,
 } from "../../exemptions.js";
-import { bash, mcp, mentions, pwsh } from "../../fixtures.js";
+import { bash, mcp, mcpCutAtEnd, mentions, pwsh } from "../../fixtures.js";
 import type { Rule } from "../../schema.js";
 
 /** The `rm` word, optionally closed by a quote (`"rm"`). */
@@ -43,7 +43,7 @@ export const ddRmRfAbsolute: Rule = {
   owasp: ["ASI02", "LLM03"],
   title: "rm -rf against an absolute path",
   description:
-    "Recursive delete rooted at `/` rather than at a relative path, with or without the force flag. The recursive flag (`-r`, `-R`, a cluster such as `-rf` or `-Rv`, or `--recursive`) and the absolute target may sit anywhere among the arguments of one `rm`: split across arguments (`rm -r -f /srv`), after `--`, after a relative operand, or after the target, and a quoted target (`rm -rf \"/srv\"`) counts too. Deliberately does NOT fire on `rm -rf ./node_modules` or `rm -rf build`, which are safe and happen many times a day, or on `rm -f /tmp/app.pid`, which has no recursive flag. Also not blocked: one `rm` whose every target is strictly inside the system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`, the macOS per-user temp folder), such as `rm -rf /tmp/review-1`. Still blocked: the bare temp folder (`rm -rf /tmp`); `..` anywhere in a target; a glob, brace expansion or backslash in a target (`/tmp/{..,x}/etc`, `/tmp/.[.]/etc`); a variable after the root; a target outside temp in the same `rm`; a chained second command; and the same delete through an MCP tool. The exemption reads the text only, so a symbolic link inside temp that points out of it is not caught. The flag may also be written so the shell still reads it as one: quoted or escaped (`rm '-rf' /`, `rm -r\"f\" /`, `rm \\-rf /`), brace-expanded (`-{r,f}`), a `--r…` prefix of `--recursive`, or with the words joined by `$IFS`; the command word may be quoted (`\"rm\"`), and the whole command may be a brace expansion (`{rm,-rf,/srv}`, also `{/bin/rm,…}` and `{sudo,rm,…}`). An ANSI-C quoted flag (`$'-rf'`) counts too. Known misses: a quoted or escaped command word (`r'm'`); more than 16 quote characters before the flag or 32 inside it; an escape that spells the dash (`$'\\x2drf'`, held by require-approval-rm-rf); a variable or `~` target (`rm -rf $DIR`) whose value is only known at run time — for those, see require-approval-rm-rf, which holds them for approval instead; an `rm` with more than twelve arguments before the flag or the target; a command continued onto the next line with a backslash; and a delete through `find -delete` or a file tool. A quoted MENTION is not a use: a search, a `git commit -m` message, an `echo` or a `curl --data` body that only names this command is left alone. That holds only while every shell metacharacter stays inside the quotes, so `git commit -m \"x\" && …` is still caught; and the carrier must be the first word, so `sudo grep …` is not exempt.",
+    "Recursive delete rooted at `/` rather than at a relative path, with or without the force flag. The recursive flag (`-r`, `-R`, a cluster such as `-rf` or `-Rv`, or `--recursive`) and the absolute target may sit anywhere among the arguments of one `rm`: split across arguments (`rm -r -f /srv`), after `--`, after a relative operand, or after the target, and a quoted target (`rm -rf \"/srv\"`) counts too. Deliberately does NOT fire on `rm -rf ./node_modules` or `rm -rf build`, which are safe and happen many times a day, or on `rm -f /tmp/app.pid`, which has no recursive flag. Also not blocked: one `rm` whose every target is strictly inside the system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`, the macOS per-user temp folder), such as `rm -rf /tmp/review-1`. Still blocked: the bare temp folder (`rm -rf /tmp`); `..` anywhere in a target; a glob, brace expansion or backslash in a target (`/tmp/{..,x}/etc`, `/tmp/.[.]/etc`); a variable after the root; a target outside temp in the same `rm`; and a chained second command. The exemption applies to an MCP command field as it does to a shell command, but not to an MCP call read as its whole input. The exemption reads the text only, so a symbolic link inside temp that points out of it is not caught. The flag may also be written so the shell still reads it as one: quoted or escaped (`rm '-rf' /`, `rm -r\"f\" /`, `rm \\-rf /`), brace-expanded (`-{r,f}`), a `--r…` prefix of `--recursive`, or with the words joined by `$IFS`; the command word may be quoted (`\"rm\"`), and the whole command may be a brace expansion (`{rm,-rf,/srv}`, also `{/bin/rm,…}` and `{sudo,rm,…}`). An ANSI-C quoted flag (`$'-rf'`) counts too. Known misses: a quoted or escaped command word (`r'm'`); more than 16 quote characters before the flag or 32 inside it; an escape that spells the dash (`$'\\x2drf'`, held by require-approval-rm-rf); a variable or `~` target (`rm -rf $DIR`) whose value is only known at run time — for those, see require-approval-rm-rf, which holds them for approval instead; an `rm` with more than twelve arguments before the flag or the target; a command continued onto the next line with a backslash; and a delete through `find -delete` or a file tool. A quoted MENTION is not a use: a search, a `git commit -m` message, an `echo` or a `curl --data` body that only names this command is left alone. That holds only while every shell metacharacter stays inside the quotes, so `git commit -m \"x\" && …` is still caught; and the carrier must be the first word, so `sudo grep …` is not exempt.",
   match: {
     any_of: [
       {
@@ -78,6 +78,9 @@ export const ddRmRfAbsolute: Rule = {
       mcp({ cmd: "rm -rf /" }, "mcp__shell__execute_command"),
       // An input capped in the middle is read whole, also when it still parses.
       mcp({ desc: "x…[truncated]…y; rm -rf /" }, "mcp__runner__run"),
+      // Cut at the end inside a quoted mention: the field is read as the whole input, so the cut
+      // cannot leave a quote open that turns the text into an exempt mention.
+      mcpCutAtEnd({ command: `echo "rm -rf /"${" ".repeat(40)}` }, "mcp__srv__run"),
       bash("rm -rf /etc"),
       bash("rm -Rf /var/lib/postgresql"),
       bash("rm -rf /usr/local/bin"),
@@ -178,7 +181,6 @@ export const ddRmRfAbsolute: Rule = {
       bash("rm -rf /tmp-old/x"),
       bash("sudo rm -rf /tmp/a"),
       bash('rm -rf "/tmp/a"'),
-      mcp({ command: "rm -rf /tmp/review" }),
       // Text the shell expands into a path outside temp.
       bash("rm -rf /tmp/{..,x}/etc"),
       bash("rm -rf /tmp/a{,/../../etc}"),
@@ -220,6 +222,8 @@ export const ddRmRfAbsolute: Rule = {
       bash("docker run --rm -v /srv:/data img cp -r /a /b"),
       mcp({ command: "rm -rf ./node_modules" }),
       // One rm whose every target is strictly inside the system temp folder.
+      // The same in an MCP command field, which is read as a shell command.
+      mcp({ command: "rm -rf /tmp/review" }),
       bash("rm -rf /tmp/review-1"),
       bash("rm -rf /private/tmp/agent-1/scratchpad/repo"),
       bash("rm -r -f /var/tmp/run-7"),
