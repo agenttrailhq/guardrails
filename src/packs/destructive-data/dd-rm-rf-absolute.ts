@@ -89,6 +89,10 @@ export const ddRmRfAbsolute: Rule = {
       mcp({ command: "rm -r -fo /tmp/a,/Users" }, "mcp__srv__run"),
       mcp({ command: "rm -Recurse -Force /tmp/a,/Users" }, "mcp__dc__start_process"),
       mcp({ command_line: "rm -rf /tmp/a,/home" }, "mcp__x__run_process"),
+      // Nor is U+0085, which PowerShell reads as a blank between two paths.
+      bash("rm -r -fo -exclude /tmp/x\u0085/Users"),
+      mcp({ command: "rm -r -fo -exclude /tmp/x\u0085/Users" }, "mcp__srv__run"),
+      mcp({ command: "rm -r -fo -exclude /tmp/x\u0085/Users" }, "mcp__dc__start_process"),
       bash("rm -rf /etc"),
       bash("rm -Rf /var/lib/postgresql"),
       bash("rm -rf /usr/local/bin"),

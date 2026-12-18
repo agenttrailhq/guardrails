@@ -191,13 +191,25 @@ describe("the generated message fixtures", () => {
       (fixture) =>
         "command" in fixture && fixture.command.startsWith('{"to":"session-2","message":'),
     );
-  const shellAndMcp = RULES.filter((rule) =>
-    positives(rule).some((c) => c.label === SHELL_AND_MCP),
+  /** A condition that reads command text on an MCP call. */
+  const readsMcpCommand = (c: MatchCondition) =>
+    hasDetail(c) &&
+    channelOf(c) === "command" &&
+    (c.label === undefined || c.label.includes("mcp__"));
+  /** Every command guardrail that reads MCP calls, whatever its label: these get message fixtures. */
+  const readsMcp = RULES.filter(
+    (rule) =>
+      positives(rule).some(readsMcpCommand) &&
+      !positives(rule).some((c) => hasDetail(c) && channelOf(c) === "content"),
   );
 
-  it("cover every guardrail labelled for the shells and MCP, one per command block fixture", () => {
-    expect(shellAndMcp.length).toBe(62);
-    for (const rule of shellAndMcp) {
+  it("cover every command guardrail that reads MCP calls, one per command block fixture", () => {
+    expect(readsMcp.length).toBe(69);
+    expect(
+      readsMcp.filter((rule) => positives(rule).some((c) => c.label === SHELL_AND_MCP)).length,
+    ).toBe(62);
+    expect(readsMcp.map((rule) => rule.id)).toContain("wt.protected-branch-push");
+    for (const rule of readsMcp) {
       const commands = new Set(
         rule.fixtures.block.flatMap((fixture) =>
           "command" in fixture && !fixture.command.includes(MCP_CUT_MARKER)
@@ -209,9 +221,9 @@ describe("the generated message fixtures", () => {
     }
   });
 
-  it("total 1,269, through the chat tool unless a guardrail reads only other MCP tools", () => {
+  it("total 1,278, through the chat tool unless a guardrail reads only other MCP tools", () => {
     const all = RULES.flatMap(messages);
-    expect(all.length).toBe(1269);
+    expect(all.length).toBe(1278);
     const others = RULES.filter((rule) => messages(rule).some((f) => f.tool !== MESSAGE_TOOL));
     expect(others.map((rule) => rule.id)).toEqual(["dd.sql-unscoped-write"]);
     expect(messages(others[0]!).every((f) => f.tool === "mcp__chat__query")).toBe(true);
@@ -273,9 +285,9 @@ describe("the generated message fixtures", () => {
   it("the check BITES: read as the whole input, most of them would match their guardrail", () => {
     let matched = 0;
     let total = 0;
-    for (const rule of shellAndMcp) {
+    for (const rule of readsMcp) {
       const patterns = positives(rule).flatMap((c) =>
-        c.label === SHELL_AND_MCP ? (c.detail_matches ?? []) : [],
+        readsMcpCommand(c) ? (c.detail_matches ?? []) : [],
       );
       for (const fixture of messages(rule)) {
         total++;
