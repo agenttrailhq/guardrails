@@ -10,6 +10,19 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.20](https://github.com/agenttrailhq/guardrails/compare/v0.2.19...v0.2.20) (2026-12-18)
+
+### Features
+
+* read only the executing fields of an MCP call on the command channel ([3ee8cbe](https://github.com/agenttrailhq/guardrails/commit/3ee8cbe2912602fa4b33b1dca9ecf6377dcb05ff))
+
+### Bug Fixes
+
+* read a cut MCP input whole and keep commas out of temp paths ([740f1d5](https://github.com/agenttrailhq/guardrails/commit/740f1d5bf27e53475716f5921922dfd27b741900))
+* read bracket-led MCP commands with the shell patterns, and keep U+0085 out of temp paths ([e01c2f5](https://github.com/agenttrailhq/guardrails/commit/e01c2f5badeca7c085e52f7e278312fd83d9f12d))
+* read decoded MCP command fields as shell text in every guardrail ([6b47c95](https://github.com/agenttrailhq/guardrails/commit/6b47c951a2d8d84537e8522a6ae65dc9ce2018cc))
+* read every executing field of an MCP call on the command channel ([e2ed0ca](https://github.com/agenttrailhq/guardrails/commit/e2ed0caf0ea9432439e3629fb137b207bb7e4c5c))
+
 ## [0.2.19](https://github.com/agenttrailhq/guardrails/compare/v0.2.18...v0.2.19) (2026-12-16)
 
 ### Bug Fixes
