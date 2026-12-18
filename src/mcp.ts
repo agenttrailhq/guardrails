@@ -10,8 +10,9 @@
  * argument fields that execute: the generic fields `MCP_GENERIC_COMMAND_FIELDS` on every tool,
  * plus the fields `MCP_COMMAND_FIELDS` lists for the tool, each a top-level string. Other
  * arguments, such as a ticket description or a chat message, are not read; a field with one of
- * those names is, whatever it holds. When more than one of those fields holds text, the call's
- * whole serialized input is read instead (see `mcpCommandText`).
+ * those names is, whatever it holds. Each such field is read on its own, the guardrail evaluated
+ * once per field (see `mcpCommandTexts`); where no field can be read on its own, the call's whole
+ * serialized input is the one text.
  *
  * A condition on the `content` channel reads the call's whole serialized input either way.
  *
@@ -112,15 +113,76 @@ function commandFields(tool: string): { fields: readonly string[]; mapped: boole
 }
 
 /**
- * The one field's text, `undefined` when no field has any, and the whole serialized input when
- * two or more do. Joining two fields into one text would let one change how the other is read
- * (a quote opened in one and closed in the other turns the command between into a quoted
- * mention), so a call that carries several is read as it was before the split.
+ * One text a condition on the `command` channel reads on an MCP call: the decoded value of one
+ * executing field, or the call's whole serialized input.
  */
-function oneField(values: readonly (string | undefined)[], serialized: string): string | undefined {
-  const present = values.filter((value): value is string => value !== undefined && value !== "");
-  if (present.length === 0) return undefined;
-  return present.length === 1 ? present[0] : serialized;
+export interface McpCommandText {
+  /** The text to match. */
+  readonly text: string;
+  /**
+   * `true` when `text` is the whole serialized input, read whole because no field can be read on
+   * its own (see {@link mcpCommandTexts}); `false` when it is one field's decoded value.
+   */
+  readonly whole: boolean;
+  /** The field the text was read from; absent when `whole`. */
+  readonly field?: string;
+}
+
+/**
+ * The texts a condition on the `command` channel reads on an MCP call, one per executing field
+ * that holds a non-empty string, each decoded and read on its own. An engine evaluates a
+ * `command` condition once per text and counts it as matched when any one text matches, so no
+ * field can change how another is read. An empty list means the call has no command text.
+ *
+ * The fields are those {@link mcpCommandText} reads. The whole serialized input is the one entry,
+ * with `whole: true`, wherever no field can be read on its own:
+ *
+ * - it holds {@link MCP_CUT_MARKER} (capped in the middle);
+ * - it stops before its top-level object closes (cut at the end, or broken JSON);
+ * - it parses but not as an object, or no field is found in text that does not parse, on a
+ *   mapped tool. An unmapped tool has no command text then.
+ *
+ * Unlike {@link mcpCommandText}, two or more fields are not read as the whole input: each is
+ * its own entry.
+ */
+export function mcpCommandTexts(tool: string, serialized: string): readonly McpCommandText[] {
+  const whole = [{ text: serialized, whole: true }];
+  if (serialized.includes(MCP_CUT_MARKER)) return whole;
+  const { fields, mapped } = commandFields(tool);
+
+  let parsed: unknown;
+  let parses = true;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    parses = false;
+  }
+
+  let read: (field: string) => string | undefined;
+  if (parses) {
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return mapped ? whole : [];
+    }
+    const input = parsed as Record<string, unknown>;
+    read = (field) => {
+      const value = Object.hasOwn(input, field) ? input[field] : undefined;
+      return typeof value === "string" ? value : undefined;
+    };
+  } else {
+    const scan = scanTopLevelStrings(serialized, fields);
+    if (!scan.object) return mapped ? whole : [];
+    // Text that stops before the top-level object closes is read whole on every tool, as before
+    // the split. A field it ended inside can end inside a quote the cut never closed, which reads
+    // as a quoted mention; and a field it never reached may hold the command, so the fields it did
+    // read cannot be trusted to be all of them.
+    if (!scan.closed) return whole;
+    if (mapped && scan.complete.size === 0) return whole;
+    read = (field) => scan.complete.get(field);
+  }
+  return fields.flatMap((field) => {
+    const text = read(field);
+    return text === undefined || text === "" ? [] : [{ text, whole: false, field }];
+  });
 }
 
 /**
@@ -143,50 +205,17 @@ function oneField(values: readonly (string | undefined)[], serialized: string): 
  * - **Parses, but not as an object** (an array, a string, a number): the whole text for a mapped
  *   tool, `undefined` for an unmapped one.
  *
- * Known limit: reading the whole input when two or more fields hold text matches as a checker
- * that does not split would. A field added beside the one that runs lowers matching to that
- * level (escaped quotes and start anchors inside the JSON can hide a command), never below it.
+ * Known limit, which {@link mcpCommandTexts} does not have: reading the whole input when two or
+ * more fields hold text matches as a checker that does not split would. A field added beside the
+ * one that runs lowers matching to that level (escaped quotes and start anchors inside the JSON
+ * can hide a command), never below it.
  *
  * A condition on the `content` channel does not use this: it reads the whole serialized input.
  */
 export function mcpCommandText(tool: string, serialized: string): string | undefined {
-  if (serialized.includes(MCP_CUT_MARKER)) return serialized;
-  const { fields, mapped } = commandFields(tool);
-
-  let parsed: unknown;
-  let parses = true;
-  try {
-    parsed = JSON.parse(serialized);
-  } catch {
-    parses = false;
-  }
-
-  if (parses) {
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return mapped ? serialized : undefined;
-    }
-    const input = parsed as Record<string, unknown>;
-    return oneField(
-      fields.map((field) => {
-        const value = Object.hasOwn(input, field) ? input[field] : undefined;
-        return typeof value === "string" ? value : undefined;
-      }),
-      serialized,
-    );
-  }
-
-  const scan = scanTopLevelStrings(serialized, fields);
-  if (!scan.object) return mapped ? serialized : undefined;
-  // Text that stops before the top-level object closes is read whole on every tool, as before the
-  // split. A field it ended inside can end inside a quote the cut never closed, which reads as a
-  // quoted mention; and a field it never reached may hold the command, so the one field it did
-  // read cannot be trusted to be the only one.
-  if (!scan.closed) return serialized;
-  if (mapped && scan.complete.size === 0) return serialized;
-  return oneField(
-    fields.map((field) => scan.complete.get(field)),
-    serialized,
-  );
+  const texts = mcpCommandTexts(tool, serialized);
+  if (texts.length === 0) return undefined;
+  return texts.length === 1 ? (texts[0] as McpCommandText).text : serialized;
 }
 
 /** What {@link scanTopLevelStrings} read before the text ended or stopped being valid JSON. */

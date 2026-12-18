@@ -59,6 +59,8 @@ export const gbGitNoVerify: Rule = {
   fixtures: {
     block: [
       bash('git commit --no-verify -m "wip"'),
+      // A harmless second command field changes nothing: each field is read on its own.
+      mcp({ script: `git\${IFS}commit\${IFS}--no-verify`, cmd: "echo ok" }, "mcp__srv__run"),
       bash("git push --no-verify origin main"),
       bash('git commit -n -m "wip"'),
       bash('git -C /repo commit --no-verify -m "wip"'),

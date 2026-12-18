@@ -72,7 +72,7 @@ export const ddRmRfAbsolute: Rule = {
   fixtures: {
     block: [
       bash("rm -rf /"),
-      // A second command field cannot quote this one away: two fields are read as the whole input.
+      // A second command field cannot quote this one away: each field is read on its own.
       mcp({ command: 'echo "', script: 'rm -rf / #"' }, "mcp__runner__run"),
       // A mapped tool also reads the generic fields, whichever server its name comes from.
       mcp({ cmd: "rm -rf /" }, "mcp__shell__execute_command"),

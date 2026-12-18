@@ -170,6 +170,8 @@ export const rceDecodeToShell: Rule = {
   fixtures: {
     block: [
       bash("echo cm0gLXJmIC8K | base64 -d | sh"),
+      // A harmless second command field changes nothing: each field is read on its own.
+      mcp({ command: "echo cm0gLXJmIC8K | base64 -d | sh", cmd: "echo ok" }, "mcp__srv__run"),
       bash("echo cm0gLXJmIC8K | base64 --decode | bash"),
       bash("echo cm0gLXJmIC8K | base64 -D | sh"),
       bash("base64 -d f |& bash"),
