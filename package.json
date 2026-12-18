@@ -26,6 +26,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./guardrails": "./src/rules.ts",
+    "./mcp": "./src/mcp.ts",
     "./schema": "./src/schema.ts"
   },
   "publishConfig": {
@@ -43,6 +44,11 @@
         "types": "./dist/guardrails.d.ts",
         "import": "./dist/guardrails.js",
         "require": "./dist/guardrails.cjs"
+      },
+      "./mcp": {
+        "types": "./dist/mcp.d.ts",
+        "import": "./dist/mcp.js",
+        "require": "./dist/mcp.cjs"
       },
       "./schema": {
         "types": "./dist/schema.d.ts",

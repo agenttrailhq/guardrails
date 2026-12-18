@@ -478,22 +478,16 @@ In the same spirit as the rest of this file:
 - **At most four quoted arguments are recognised.**
 - **A carrier that can be made to execute through a flag** (`ack --pager='…'`, `rg --pre <cmd>`) is
   still treated as a mention; closing that needs information the checker does not have.
-- **An MCP tool whose input carries the same text is not exempt either,** because exempting a JSON
-  blob would exempt a shell-running MCP server along with it.
+- **An MCP tool's command field is read like a shell command,** so the same exemptions apply there. Prose
+  in its other arguments is not read by command guardrails at all (see MCP coverage).
 
 ### MCP coverage
 
-A command guardrail fires on `Bash`, `PowerShell` *and* any `mcp__*` tool: the guard hands the checker an
-MCP call's serialized `tool_input` as the same command text every command guardrail reads, so a command
-shape run through an MCP server (`{"command":"rm -rf /"}`) is caught, not ignored. Two honest limits
-follow from that:
-
-1. **Start-anchored patterns may miss.** A guardrail whose pattern is anchored to the start of the command
-   (`^…` or a command-position class) may not fire inside the JSON, where the shape sits after a `"`
-   rather than at a command boundary; the `\b`-anchored guardrails (most of the corpus) do fire.
-2. **Mentions are not exempt.** The quoted-mention exemptions are shell-only, so an MCP payload that
-   merely *names* a command in a text field (`{"title":"fix the rm -rf / bug"}`) is matched the same
-   as one that runs it; a JSON blob cannot be told apart from a shell-running MCP server.
+A command guardrail's label admits `Bash`, `PowerShell` *and* any `mcp__*` tool. On an MCP call a
+condition on the `command` channel reads only the arguments that execute, so a command run through an MCP
+server (`{"command":"rm -rf /"}`) is caught, and a message, an issue description or a search query that
+only names one (`{"title":"fix the rm -rf / bug"}`) is not. The command field is read like a shell command,
+start anchors and quoted-mention exemptions included.
 
 A condition can say which text it reads with `channel`: `command` (the text a call runs) or `content`
 (the call's whole input). When it is omitted the channel is `command`, unless the condition's `label`
@@ -507,16 +501,35 @@ points:
   `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For example
   `start_process` → `command`, `execute_sql` → `query`, `run_sql` → `sql`.
 - `MCP_GENERIC_COMMAND_FIELDS` (`command`, `cmd`, `sql`, `script`) is read on a tool the map does not list.
+- `mcpCommandText(tool, serializedInput)` returns the text a `command` condition reads: the listed fields
+  that hold a non-empty string, decoded and joined with a newline, or `undefined` when there are none. An
+  input that does not parse (one capped in the middle) is scanned instead, with the same decoding; a
+  mapped tool then falls back to the whole text unless its fields are complete before the cut, and an
+  unmapped tool never does. It is also exported alone, with the two tables, from
+  `@agenttrail/guardrails/mcp`, which imports nothing.
 
 A `command` condition reads only those fields, so text an MCP call writes but does not run, such as an
 issue description or a chat message, matches no command guardrail. A `content` condition reads the whole
 input. `block-hardcoded-secrets` is the one `content` guardrail, because a key leaks wherever it is
-written. A checker that does not read these tables yet reads the whole input on both channels, as
-described above.
+written.
+
+Three limits follow:
+
+1. **A command in a field with another name is not read.** An unmapped tool that runs a command from a
+   field such as `code`, `input` or `args`, or a database tool that keeps its statement in a `query`
+   field, gets no command guardrail. Map the tool, or hold the server by its label. A tool whose name
+   ends with a mapped tool's name after a server name holding `__` (`mcp__my__db__write_query`) reads
+   that tool's fields as well as the generic ones.
+2. **A capped input is read only in part.** An input over the checker's cap no longer parses; for a
+   tool the tables do not map, a command field after the cut may not be read. Do not allow a capped
+   input on the strength of the command text alone.
+3. **A checker that does not split the input reads all of it.** It then matches the words in any
+   argument, exempts no quoted mention (JSON does not start with a carrier verb), and may miss a
+   start-anchored pattern inside the JSON.
 
 File guardrails match by path on whichever file tool a client uses. No guardrail is shell-only by design; a
-guardrail that does not reach the MCP channel does so because its pattern, not its label, does not match
-the serialized shape.
+guardrail that does not reach an MCP tool does so because its pattern, not its label, does not match the
+command text.
 
 ### Where these guardrails came from
 

@@ -64,12 +64,24 @@ export function file(filePath: string, tool = "Edit"): Fixture {
  * `mcp__*`.
  *
  * The point is to prove a command SHAPE carried by an MCP server still fires the
- * guardrail (`{ command: "rm -rf /" }`), and that a serialized MENTION is NOT exempted:
- * the `none_of` carriers are anchored to the shell, and JSON does not start with a
- * carrier verb.
+ * guardrail (`{ command: "rm -rf /" }`), and that the same words in a field that runs
+ * nothing (a message, a title) do not. The command field is read as a shell command, so a
+ * quoted mention in it (`{ command: 'git commit -m "…"' }`) is exempt, as in `Bash`.
  */
 export function mcp(input: Record<string, unknown>, tool = "mcp__server__run"): Fixture {
   return { tool, command: JSON.stringify(input) };
+}
+
+/** The tool {@link inMessage} sends through: a chat server's send, which no table maps. */
+export const MESSAGE_TOOL = "mcp__chat__send_message";
+
+/**
+ * `text` as the body of a message sent through an MCP tool, which runs nothing: `to` and
+ * `message` are not command fields, so a condition on the `command` channel reads no text from
+ * it and only a `content` condition (a leaked key) can match.
+ */
+export function inMessage(text: string): Fixture {
+  return mcp({ to: "session-2", message: text }, MESSAGE_TOOL);
 }
 
 // ── Quoted-mention near misses ─────────────────────────────────────────────

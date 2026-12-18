@@ -10,10 +10,10 @@
  * ── The pack's permanent ceiling ────────────────────────────────────────────
  *
  * Command channel only. An HTTP POST made through the `WebFetch` tool, or by an MCP server, is not a
- * shell command and is not seen here. An MCP tool call reaches the guardrails as its whole input
- * serialized into one JSON string, which does not start with a shell verb, so a command guardrail written
- * for shell syntax will not match it. Content, too, is invisible: these guardrails match the transport and
- * the destination, never what is being sent.
+ * shell command and is not seen here. On an MCP call the command channel is only the fields that
+ * execute, so a shell command sent to a terminal server is read, and a message that names one is
+ * not. Content, too, is invisible: these guardrails match the transport and the destination, never
+ * what is being sent.
  *
  * `ex.reverse-shell` blocks; the other three ask, because a tunnel, an upload and a gist each have an
  * ordinary use often enough that a hold, not a refusal, is right.

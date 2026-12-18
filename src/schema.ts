@@ -296,7 +296,8 @@ const FixtureToolSchema = z.string().min(1);
 
 /**
  * A fixture on the COMMAND channel: `Bash`, `PowerShell`, `WebSearch` (its
- * query is ordinary text), and `mcp__*` (its serialized input).
+ * query is ordinary text), and `mcp__*` (its serialized input, of which the
+ * `command` channel reads only the fields that execute: see `mcpCommandText`).
  */
 const CommandFixtureSchema = z
   .object({ tool: FixtureToolSchema, command: z.string().min(1) })
