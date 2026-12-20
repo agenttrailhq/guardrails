@@ -89,7 +89,7 @@ export const blockHardcodedSecrets: Rule = {
       ),
       // A command field beside the key does not exempt it: the exemptions read the whole input.
       mcp(
-        { channel: "C1", text: "AKIAIOSFODNN7EXAMPL3", command: "echo hi" },
+        { channel: "C1", text: `AKIA${"EXAMPLE".repeat(3).slice(0, 16)}`, command: "echo hi" },
         "mcp__slack__send_message",
       ),
       mcp(
