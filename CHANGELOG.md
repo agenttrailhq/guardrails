@@ -10,6 +10,12 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.22](https://github.com/agenttrailhq/guardrails/compare/v0.2.21...v0.2.22) (2026-12-20)
+
+### Bug Fixes
+
+* build the sample AWS key in a fixture at runtime ([76fb7c1](https://github.com/agenttrailhq/guardrails/commit/76fb7c132d335aed5e6c4c3d0029a87fa3af00f3))
+
 ## [0.2.21](https://github.com/agenttrailhq/guardrails/compare/v0.2.20...v0.2.21) (2026-12-18)
 
 ### Features
