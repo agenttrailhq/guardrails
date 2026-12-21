@@ -164,6 +164,9 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     // One long word after `git push`: a remote word that can end anywhere gives a pattern that
     // backtracks into it one split per character, each followed by a scan of the rest.
     `git push ${"a".repeat(8183)}`,
+    `git push ${"a\\".repeat(4091)}`,
+    `git push {${"a,".repeat(4091)}`,
+    `git push ${"'a'\"b\"".repeat(1363)}`,
     // Temp-folder targets that almost qualify: deep paths, many targets, a bad last character.
     `rm -rf /tmp/${repeat("a", 2000).replaceAll(" ", "/")};`,
     `rm -rf ${repeat("/tmp/a/b", 600)} $X`,
