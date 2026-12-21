@@ -8,10 +8,12 @@
  * A condition on the `command` channel (see `CHANNELS` in `schema.ts`) reads only the text a
  * call runs. For `Bash` and `PowerShell` that is the whole command. For an MCP call it is the
  * argument fields that execute: the generic fields `MCP_GENERIC_COMMAND_FIELDS` on every tool,
- * plus the fields `MCP_COMMAND_FIELDS` lists for the tool, each a top-level string. Other
+ * plus the fields `MCP_COMMAND_FIELDS` lists for the tool, each a top-level field. A string is
+ * read as it is; an array or an object is read as its serialized JSON, and an array of strings
+ * also as its items joined with spaces (an argv); a number, a boolean or null is not read. Other
  * arguments, such as a ticket description or a chat message, are not read; a field with one of
  * those names is, whatever it holds. Each such field is read on its own, the guardrail evaluated
- * once per field (see `mcpCommandTexts`); where no field can be read on its own, the call's whole
+ * once per text (see `mcpCommandTexts`); where no field can be read on its own, the call's whole
  * serialized input is the one text.
  *
  * A condition on the `content` channel reads the call's whole serialized input either way.
@@ -30,8 +32,8 @@
  * List the fields the server's published input schema documents as executing, and add a block
  * fixture that carries a command in one of them. A mapped entry is worth adding when the
  * executing field has a name the generic list does not cover (`input`, `query`,
- * `command_line`). Only string fields are read, so a field that holds an array of statements is
- * not listed.
+ * `command_line`). A field that holds an array or an object is read too (see `mcpCommandTexts`),
+ * so a field is listed by whether it executes, not by the type of its value.
  */
 
 /** Top-level argument fields that execute, keyed by an MCP tool name's tool segment. */
@@ -113,15 +115,16 @@ function commandFields(tool: string): { fields: readonly string[]; mapped: boole
 }
 
 /**
- * One text a condition on the `command` channel reads on an MCP call: the decoded value of one
- * executing field, or the call's whole serialized input.
+ * One text a condition on the `command` channel reads on an MCP call: a text one executing field
+ * gives (see {@link mcpCommandTexts}), or the call's whole serialized input.
  */
 export interface McpCommandText {
   /** The text to match. */
   readonly text: string;
   /**
    * `true` when `text` is the whole serialized input, read whole because no field can be read on
-   * its own (see {@link mcpCommandTexts}); `false` when it is one field's decoded value.
+   * its own (see {@link mcpCommandTexts}); `false` when it is read from one field: a string's
+   * decoded value, an array's or object's serialized JSON, or an array of strings joined.
    */
   readonly whole: boolean;
   /** The field the text was read from; absent when `whole`. */
@@ -129,10 +132,25 @@ export interface McpCommandText {
 }
 
 /**
- * The texts a condition on the `command` channel reads on an MCP call, one per executing field
- * that holds a non-empty string, each decoded and read on its own. An engine evaluates a
- * `command` condition once per text and counts it as matched when any one text matches, so no
- * field can change how another is read. An empty list means the call has no command text.
+ * The texts a condition on the `command` channel reads on an MCP call, each read on its own. An
+ * engine evaluates a `command` condition once per text and counts it as matched when any one text
+ * matches, so no field can change how another is read. An empty list means the call has no command
+ * text.
+ *
+ * Each executing field gives, by the type of its value (see {@link fieldTexts}):
+ *
+ * - a non-empty string: its decoded value;
+ * - an array whose items are all strings: the items joined with single spaces, the argv a process
+ *   runner executes (`["sh","-c","rm -rf /"]` → `sh -c rm -rf /`), and then the array's serialized
+ *   JSON;
+ * - any other non-empty array, or a non-empty object: its serialized JSON, so a command held in a
+ *   nested value (`{"line":"rm -rf /"}`) is still read;
+ * - an empty string, array or object, a number, a boolean or null: nothing.
+ *
+ * Every such text is an entry with `whole: false` and that `field`. A container nested too deep
+ * to serialize makes the whole input the one entry instead. A field that is not executing
+ * is never read, whatever it holds, so a message tool's structured argument (`{"blocks":[…]}`)
+ * gives no text.
  *
  * The fields are those {@link mcpCommandText} reads. The whole serialized input is the one entry,
  * with `whole: true`, wherever no field can be read on its own:
@@ -140,10 +158,11 @@ export interface McpCommandText {
  * - it holds {@link MCP_CUT_MARKER} (capped in the middle);
  * - it stops before its top-level object closes (cut at the end, or broken JSON);
  * - it parses but not as an object, or no field is found in text that does not parse, on a
- *   mapped tool. An unmapped tool has no command text then.
+ *   mapped tool. An unmapped tool has no command text then;
+ * - an executing field holds an array or object nested too deep for `JSON.stringify`.
  *
- * Unlike {@link mcpCommandText}, two or more fields are not read as the whole input: each is
- * its own entry.
+ * Unlike {@link mcpCommandText}, two or more texts are not read as the whole input: each is its
+ * own entry.
  */
 export function mcpCommandTexts(tool: string, serialized: string): readonly McpCommandText[] {
   const whole = [{ text: serialized, whole: true }];
@@ -158,18 +177,15 @@ export function mcpCommandTexts(tool: string, serialized: string): readonly McpC
     parses = false;
   }
 
-  let read: (field: string) => string | undefined;
+  let read: (field: string) => unknown;
   if (parses) {
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return mapped ? whole : [];
     }
     const input = parsed as Record<string, unknown>;
-    read = (field) => {
-      const value = Object.hasOwn(input, field) ? input[field] : undefined;
-      return typeof value === "string" ? value : undefined;
-    };
+    read = (field) => (Object.hasOwn(input, field) ? input[field] : undefined);
   } else {
-    const scan = scanTopLevelStrings(serialized, fields);
+    const scan = scanTopLevelFields(serialized, fields);
     if (!scan.object) return mapped ? whole : [];
     // Text that stops before the top-level object closes is read whole on every tool, as before
     // the split. A field it ended inside can end inside a quote the cut never closed, which reads
@@ -179,10 +195,39 @@ export function mcpCommandTexts(tool: string, serialized: string): readonly McpC
     if (mapped && scan.complete.size === 0) return whole;
     read = (field) => scan.complete.get(field);
   }
-  return fields.flatMap((field) => {
-    const text = read(field);
-    return text === undefined || text === "" ? [] : [{ text, whole: false, field }];
-  });
+  const texts: McpCommandText[] = [];
+  for (const field of fields) {
+    const own = fieldTexts(read(field));
+    // A container too deep to serialize cannot be read on its own.
+    if (own === undefined) return whole;
+    for (const text of own) texts.push({ text, whole: false, field });
+  }
+  return texts;
+}
+
+/**
+ * The texts one executing field's value gives, as {@link mcpCommandTexts} lists them: a non-empty
+ * string as it is; an array of strings joined with spaces, then as JSON; any other non-empty array
+ * or object as JSON; anything else nothing. The JSON is `JSON.stringify` of the parsed value, so a
+ * whole input and a scanned one give the same text.
+ *
+ * `undefined` when the value cannot be serialized: `JSON.parse` accepts nesting far deeper than
+ * `JSON.stringify` can recurse, which throws a `RangeError` there.
+ */
+function fieldTexts(value: unknown): string[] | undefined {
+  if (typeof value === "string") return value === "" ? [] : [value];
+  if (value === null || typeof value !== "object") return [];
+  const empty = Array.isArray(value) ? value.length === 0 : Object.keys(value).length === 0;
+  if (empty) return [];
+  let json: string;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return [json];
+  const argv = value.join(" ");
+  return argv.trim() === "" ? [json] : [argv, json];
 }
 
 /**
@@ -193,11 +238,12 @@ export function mcpCommandTexts(tool: string, serialized: string): readonly McpC
  *   the split. A capped input can still parse, when the cut fell inside one string and the tail
  *   resumes inside another, and then a value can hold the head of one field and the tail of
  *   another: no field can be read with certainty past the cut.
- * - **Parses as a JSON object:** the one field (see the tables above) that holds a non-empty
- *   string, decoded, so a line break in a SQL argument is a real line break; the whole text when
- *   two or more fields hold one; `undefined` when none does.
+ * - **Parses as a JSON object:** the one text the executing fields give (see the tables above and
+ *   {@link mcpCommandTexts}), so a line break in a SQL argument is a real line break; the whole
+ *   text when they give two or more, which an array of strings always does (its argv and its
+ *   JSON); `undefined` when they give none.
  * - **Does not parse** (an input cut at the end, or not JSON): one left-to-right scan of the
- *   text, see {@link scanTopLevelStrings}. It reads the depth-1 string fields it can, decoded
+ *   text, see {@link scanTopLevelFields}. It reads the depth-1 string fields it can, decoded
  *   exactly as `JSON.parse` would, and stops at the end of the text or the first character that
  *   is not valid JSON there. Every tool reads the whole text when the scan stops before the
  *   top-level object closes, and a mapped tool also when no field was found; otherwise (the object
@@ -218,14 +264,18 @@ export function mcpCommandText(tool: string, serialized: string): string | undef
   return texts.length === 1 ? (texts[0] as McpCommandText).text : serialized;
 }
 
-/** What {@link scanTopLevelStrings} read before the text ended or stopped being valid JSON. */
+/** What {@link scanTopLevelFields} read before the text ended or stopped being valid JSON. */
 interface Scan {
   /** The text opens a JSON object. When false, nothing else was read. */
   readonly object: boolean;
   /** The top-level object closed: the scan read every member. */
   readonly closed: boolean;
-  /** Each wanted field whose string value closed, decoded. A repeated key keeps its last value. */
-  readonly complete: ReadonlyMap<string, string>;
+  /**
+   * Each wanted field whose value closed and is a string or a container: the string decoded, the
+   * array or object parsed. A field whose value is a number, a boolean or null is left out. A
+   * repeated key keeps its last value, as `JSON.parse` does.
+   */
+  readonly complete: ReadonlyMap<string, unknown>;
 }
 
 const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
@@ -245,19 +295,22 @@ const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
 
 /**
  * One pass over `text` as JSON, collecting the depth-1 members named in `wanted` whose values are
- * strings, decoded exactly as `JSON.parse` decodes them: every escape (`\"`, `\\`, `\/`, `\b`,
- * `\f`, `\n`, `\r`, `\t`, `\uXXXX`), surrogate pairs joined and a lone surrogate kept as its code
- * unit, since both fall out of appending UTF-16 code units in order. Keys are decoded the same way
- * before they are compared.
+ * strings, arrays or objects. A string is decoded exactly as `JSON.parse` decodes it: every escape
+ * (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`), surrogate pairs joined and a lone
+ * surrogate kept as its code unit, since both fall out of appending UTF-16 code units in order.
+ * Keys are decoded the same way before they are compared. An array or object is skipped like any
+ * other value; then, when its member is wanted, its text is handed to `JSON.parse`, which reads it
+ * once more.
  *
  * It stops at the end of the text or at the first character JSON does not allow there (a raw
  * control character in a string, a bad escape, a misplaced token, a bracket that closes the wrong
  * container, a cut marker between tokens), and reports what it had. Linear in the text: each
- * character is visited once, nesting is a stack of expected closers, and the only regexes test one
- * character, four hex digits or one scalar token, none of which can backtrack.
+ * character is visited at most twice (the second time by `JSON.parse`, inside a wanted container),
+ * nesting is a stack of expected closers, and the only regexes test one character, four hex digits
+ * or one scalar token, none of which can backtrack.
  */
-function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
-  const complete = new Map<string, string>();
+function scanTopLevelFields(text: string, wanted: readonly string[]): Scan {
+  const complete = new Map<string, unknown>();
   let i = 0;
   const n = text.length;
 
@@ -390,8 +443,23 @@ function scanTopLevelStrings(text: string, wanted: readonly string[]): Scan {
       if (!value.closed) break;
       if (isWanted) complete.set(key.value, value.value);
     } else {
-      if (wanted.includes(key.value)) complete.delete(key.value);
+      const start = i;
       if (!skipValue()) break;
+      if (wanted.includes(key.value)) {
+        const opener = text[start];
+        if (opener === "{" || opener === "[") {
+          // skipValue accepts only valid JSON, so this parses; a throw would stop the scan here.
+          let value: unknown;
+          try {
+            value = JSON.parse(text.slice(start, i));
+          } catch {
+            break;
+          }
+          complete.set(key.value, value);
+        } else {
+          complete.delete(key.value);
+        }
+      }
     }
     skipWhitespace();
     if (text[i] === ",") {

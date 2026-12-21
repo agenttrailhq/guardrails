@@ -104,6 +104,9 @@ export const blockDestructiveSql: Rule = {
       // each mapped database tool in `MCP_COMMAND_FIELDS`.
       mcp({ sql: "DROP TABLE users;" }),
       mcp({ sql: "DROP TABLE users;" }, "mcp__postgres__query"),
+      // A statement held in an object or an array under an executing field.
+      mcp({ sql: { text: "DROP TABLE users" } }, "mcp__postgres__query"),
+      mcp({ sql: ["BEGIN;", "DROP TABLE users;"] }),
       mcp({ query: "DROP TABLE sessions;" }, "mcp__sqlite__read_query"),
       mcp({ query: "DROP TABLE users;" }, "mcp__sqlite__write_query"),
       mcp(
