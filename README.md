@@ -501,13 +501,18 @@ points:
   top-level field is read, its name matched exactly: a field nested inside another argument, or a name
   in another case, is not. What it holds decides what is read:
   - a string: its decoded value;
-  - an array or an object: every string it holds, at any depth, decoded and read on its own
-    (`{"command":{"line":"cd r\nrm -rf /"}}` reads `cd r`, a line break, `rm -rf /`); all those strings
-    joined with spaces, in order (`{"command":{"program":"rm","args":["-rf","/"]}}` reads `rm -rf /`);
-    and each array's own string items joined with spaces, skipping numbers, booleans, null and nested
-    containers, the argv a process runner executes (`{"cmd":["sh","-c","rm -rf /"]}` reads
-    `sh -c rm -rf /`, `[["rm","-rf","/"]]` and `["rm","-rf","/",1]` read `rm -rf /`). Object keys are
-    not read, and duplicate or blank texts are dropped;
+  - an array or an object: the strings it holds, at any depth, decoded and read as a shell command
+    line, each string one word quoted as Python's `shlex.join` quotes it. That is all of them joined,
+    in order (`{"command":{"program":"rm","args":["-rf","/"]}}` reads `rm -rf /`); each array's own
+    string items joined, skipping numbers, booleans, null and nested containers, the argv a process
+    runner executes (`{"cmd":["sh","-c","rm -rf /"]}` reads `sh -c 'rm -rf /'`, `[["rm","-rf","/"]]`
+    and `["rm","-rf","/",1]` read `rm -rf /`); and each string that needs quoting read on its own
+    (`{"command":{"line":"cd r\nrm -rf /"}}` reads `cd r`, a line break, `rm -rf /`). A quote inside
+    one string so stays inside that string's word: `{"command":{"pre":"echo \"","program":"rm",
+    "args":["-rf","/"],"post":"\""}}` reads `'echo "' rm -rf / '"'`, which runs `rm`. Object keys are
+    not read, and duplicate or blank texts are dropped. A field gives at most `MCP_MAX_FIELD_TEXTS`
+    (16) texts; past that, its last text holds the rest, one per line, with every quote character
+    blanked so that no quoting exempts it;
   - a number, a boolean, null, or an empty string: nothing.
 - `MCP_COMMAND_FIELDS` adds the top-level fields that execute on a tool with other names for them, keyed by the
   tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
@@ -520,12 +525,11 @@ points:
   field can be read on its own, the one entry is the whole serialized input, `{ text, whole: true }`:
   an input capped in the middle (it carries the `…[truncated]…` marker), one that stops before its
   top-level object closes (cut at the end, or broken JSON), on a mapped tool an input that is not an
-  object or in which no field is found, and an input with a command field that gives more than
-  `MCP_MAX_FIELD_TEXTS` (256) texts. An empty list means the call has no command text. Text that does not parse is
+  object or in which no field is found. An empty list means the call has no command text. Text that does not parse is
   scanned with the same decoding as `JSON.parse`, and gives the same texts.
 - `mcpCommandText(tool, serializedInput)` is the single-string form: the one entry's text, `undefined`
-  for none, and the whole serialized input when there are two or more entries (as an array or object
-  holding two or more strings gives). It is kept for
+  for none, and the whole serialized input when there are two or more entries (as an argv with an
+  item that needs quoting gives). It is kept for
   compatibility; read MCP calls with `mcpCommandTexts`.
 - All of these are also exported alone from `@agenttrail/guardrails/mcp`, which imports nothing.
 
@@ -544,7 +548,7 @@ whole input in every pass. No guardrail in this package does that: a test allows
 only on `block-hardcoded-secrets`, where every condition, its exemptions included, reads `content`.
 
 `whole` says which kind of text an entry is: `false` for text read from one field (a string's decoded
-value, or a string an array or object holds, alone or joined with the others), read as a shell command; `true` for the serialized input, read whole because no field could be read on its own with
+value, or the strings an array or object holds, joined or alone), read as a shell command; `true` for the serialized input, read whole because no field could be read on its own with
 certainty. Both are matched by the same conditions; the flag is there for an engine that reports or
 logs what it read.
 
@@ -565,7 +569,7 @@ issue description or a chat message, matches no command guardrail. A `content` c
 input. `block-hardcoded-secrets` is the one `content` guardrail, because a key leaks wherever it is
 written.
 
-Six limits follow:
+Seven limits follow:
 
 1. **A command in a field with another name is not read.** An unmapped tool that runs a command from a
    field such as `code`, `input` or `args`, or a database tool with an unmapped name that keeps its
@@ -586,12 +590,17 @@ Six limits follow:
 5. **A checker that does not split the input reads all of it.** It then matches the words in any
    argument, exempts no quoted mention (JSON does not start with a carrier verb), and may miss a
    start-anchored pattern inside the JSON.
-6. **An array or object in a command field is read without its quoting.** Its strings are joined with
-   spaces, so an item that only names a command is read as one: `["git","commit","-m","rm -rf / is
-   dangerous"]` and `["echo","rm -rf /"]` are held, as the unquoted `git commit -m rm -rf / is
-   dangerous` would be. Prose held in a command field as an object (`{"note":"never run rm -rf /"}`) is
-   held the same way. Its only effect is a false hold. A command split across two top-level fields
-   (`{"command":"rm","args":["-rf","/"]}`) is not joined: only the command fields are read (limit 1).
+6. **A string in an array or object is also read on its own.** Each string that needs quoting is read
+   alone as well as quoted in the join, so an item that only names a command is read as one:
+   `["git","commit","-m","rm -rf / is dangerous"]` and `["echo","rm -rf /"]` are held, as the unquoted
+   `rm -rf / is dangerous` would be. Prose held in a command field as an object
+   (`{"note":"never run rm -rf /"}`) is held the same way, and so is a field's last text past
+   `MCP_MAX_FIELD_TEXTS`, which reads its strings unquoted. Its only effect is a false hold. A command
+   split across two top-level fields (`{"command":"rm","args":["-rf","/"]}`) is not joined: only the
+   command fields are read (limit 1).
+7. **Object keys are not read.** A command kept as a key of an object in a command field
+   (`{"command":{"rm -rf /":true}}`) is not read, and `{"cmd":{"rm":["-rf","/"]}}` reads only `-rf /`.
+   No MCP server is known to take a command that way.
 
 File guardrails match by path on whichever file tool a client uses. No guardrail is shell-only by design; a
 guardrail that does not reach an MCP tool does so because its pattern, not its label, does not match the
