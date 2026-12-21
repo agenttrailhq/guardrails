@@ -9,8 +9,8 @@
  * call runs. For `Bash` and `PowerShell` that is the whole command. For an MCP call it is the
  * argument fields that execute: the generic fields `MCP_GENERIC_COMMAND_FIELDS` on every tool,
  * plus the fields `MCP_COMMAND_FIELDS` lists for the tool, each a top-level field. A string is
- * read as it is; an array or an object is read as the strings it holds, each on its own and
- * joined with spaces (an argv); a number, a boolean or null is not read. Other
+ * read as it is; an array or an object is read as the strings it holds, shell-quoted and
+ * joined as a command line (an argv); a number, a boolean or null is not read. Other
  * arguments, such as a ticket description or a chat message, are not read; a field with one of
  * those names is, whatever it holds. Each such field is read on its own, the guardrail evaluated
  * once per text (see `mcpCommandTexts`); where no field can be read on its own, the call's whole
@@ -140,21 +140,17 @@ export interface McpCommandText {
  * Each executing field gives, by the type of its value (see {@link fieldTexts}):
  *
  * - a non-empty string: its decoded value;
- * - an array or an object: the strings it holds at any depth, decoded, each read as a command
- *   (`{"line":"cd r\nrm -rf /"}` → `cd r` + line break + `rm -rf /`), plus these joins with
- *   single spaces, so an argv split across items is read as the command line it runs:
- *   - all the strings the value holds, in document order (`{"program":"rm","args":["-rf","/"]}`
- *     → `rm -rf /`);
- *   - each array's own string items, at any depth, with numbers, booleans, null and nested
- *     containers skipped (`[["rm","-rf","/"]]` and `["rm","-rf","/",1]` → `rm -rf /`);
+ * - an array or an object: the strings it holds at any depth, decoded, as shell command lines:
+ *   all of them joined (`{"program":"rm","args":["-rf","/"]}` → `rm -rf /`), each array's own
+ *   string items joined (`[["rm","-rf","/"]]` and `["rm","-rf","/",1]` → `rm -rf /`), each string
+ *   joined in as one quoted shell word as `shlex.join` writes it; and each string that needs
+ *   quoting read on its own (`{"line":"cd r\nrm -rf /"}` → `cd r` + line break + `rm -rf /`);
  * - a number, a boolean, null, or an empty string: nothing.
  *
- * Duplicate and blank texts are dropped. Object keys are not read. Every text is an entry with
- * `whole: false` and that `field`. A field that is not executing is never read, whatever it holds,
- * so a message tool's structured argument (`{"blocks":[…]}`) gives no text.
- *
- * A join drops the quoting the items had, so an argv whose item only names a command
- * (`["echo","rm -rf /"]`) reads as that command; so does prose held in an executing field.
+ * Object keys are not read. A field gives at most {@link MCP_MAX_FIELD_TEXTS} texts; past that its
+ * last text holds the rest. Every text is an entry with `whole: false` and that `field`, and one
+ * field's texts never replace another's. A field that is not executing is never read, whatever it
+ * holds, so a message tool's structured argument (`{"blocks":[…]}`) gives no text.
  *
  * The fields are those {@link mcpCommandText} reads. The whole serialized input is the one entry,
  * with `whole: true`, wherever no field can be read on its own:
@@ -162,8 +158,7 @@ export interface McpCommandText {
  * - it holds {@link MCP_CUT_MARKER} (capped in the middle);
  * - it stops before its top-level object closes (cut at the end, or broken JSON);
  * - it parses but not as an object, or no field is found in text that does not parse, on a
- *   mapped tool. An unmapped tool has no command text then;
- * - an executing field gives more than {@link MCP_MAX_FIELD_TEXTS} texts.
+ *   mapped tool. An unmapped tool has no command text then.
  *
  * Unlike {@link mcpCommandText}, two or more texts are not read as the whole input: each is its
  * own entry.
@@ -201,55 +196,98 @@ export function mcpCommandTexts(tool: string, serialized: string): readonly McpC
   }
   const texts: McpCommandText[] = [];
   for (const field of fields) {
-    const own = fieldTexts(read(field));
-    if (own.length > MCP_MAX_FIELD_TEXTS) return whole;
-    for (const text of own) texts.push({ text, whole: false, field });
+    for (const text of fieldTexts(read(field))) texts.push({ text, whole: false, field });
   }
   return texts;
 }
 
 /**
- * The most texts one executing field is read as. A field that gives more (an array or object
- * holding that many distinct strings) makes the whole serialized input the one text, so an engine
- * evaluates each guardrail a bounded number of times per call.
+ * The most texts one executing field gives. Past it, the field's last text holds the rest of its
+ * texts, one per line, with their quote characters blanked (see {@link fieldTexts}), so an engine
+ * evaluates each guardrail a bounded number of times per field and no string goes unread.
  */
-export const MCP_MAX_FIELD_TEXTS = 256;
+export const MCP_MAX_FIELD_TEXTS = 16;
+
+/** A word the shell reads as it is, needing no quotes: the characters Python's `shlex.quote` leaves bare. */
+const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/** `word` as one shell word: as it is when {@link SHELL_SAFE}, else in single quotes, as `shlex.quote`. */
+function shellQuote(word: string): string {
+  return SHELL_SAFE.test(word) ? word : `'${word.replace(/'/g, `'"'"'`)}'`;
+}
+
+/** `words` as one shell command line, each quoted as {@link shellQuote} does, as `shlex.join`. */
+const shellJoin = (words: readonly string[]): string => words.map(shellQuote).join(" ");
+
+/** A quote character, blanked in the overflow text so that no string in it can open a quote. */
+const QUOTE_CHARS = /["'`]/g;
 
 /**
- * The texts one executing field's value gives, as {@link mcpCommandTexts} lists them: a non-empty
- * string as it is; for an array or object, the join of every string it holds, then each array's
- * own string items joined, then each string on its own, without duplicates or blank texts.
+ * The texts one executing field's value gives, as {@link mcpCommandTexts} lists them.
  *
- * One pass over the value with an explicit stack, so nesting of any depth is read without
- * recursion, and each string lands in at most three texts: linear in the value's size. Both the
- * parsed and the scanned input hand it a value from `JSON.parse`, so they give the same texts.
+ * A non-empty string is the one text, as it is. An array or object is walked once, with an
+ * explicit stack, so nesting of any depth is read without recursion. Its non-blank strings, in
+ * document order (object keys are not read), give, without duplicates:
+ *
+ * 1. all of them as one command line, each a quoted shell word as `shlex.join` writes it (one
+ *    string alone is that string, unquoted), so `{"program":"rm","args":["-rf","/"]}` reads
+ *    `rm -rf /`;
+ * 2. each array's own strings, two or more, as one command line the same way, skipping numbers,
+ *    booleans, null and nested containers: the argv a process runner executes;
+ * 3. each string the shell would quote (it holds a blank, a quote or another special character)
+ *    on its own, as a command: `"cd r\nrm -rf /"`. A string that needs no quotes appears as it is
+ *    in the first text and is not read again alone.
+ *
+ * Quoting each string keeps one string from changing how another is read: a `"` item is the word
+ * `'"'` and cannot open a quoted mention around its neighbors, and an item that names a command
+ * (`["echo","rm -rf /"]`) stays one quoted word, as the runner passes it.
+ *
+ * Past {@link MCP_MAX_FIELD_TEXTS}, the first texts are kept and the last one holds every other
+ * text's strings, each text on its own line with its quote characters blanked. Without quotes no
+ * exemption for a quoted mention applies to it, so it can only hold more, never less.
+ *
+ * Linear in the value's size: each string lands in at most four texts. Both the parsed and the
+ * scanned input hand it a value from `JSON.parse`, so they give the same texts.
  */
 function fieldTexts(value: unknown): string[] {
   if (typeof value === "string") return value === "" ? [] : [value];
   if (value === null || typeof value !== "object") return [];
   const strings: string[] = [];
-  const joins: string[] = [];
+  // Each text past the first, with the strings it was built from.
+  const extras: { text: string; words: readonly string[] }[] = [];
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const node = stack.pop();
     if (typeof node === "string") {
+      if (node.trim() === "") continue;
       strings.push(node);
       continue;
     }
     if (node === null || typeof node !== "object") continue;
     const children: unknown[] = Array.isArray(node) ? node : Object.values(node);
     if (Array.isArray(node)) {
-      const words = node.filter((item): item is string => typeof item === "string");
-      if (words.length > 0) joins.push(words.join(" "));
+      const words = node.filter(
+        (item): item is string => typeof item === "string" && item.trim() !== "",
+      );
+      if (words.length > 1) extras.push({ text: shellJoin(words), words });
     }
     // Reversed, so the stack yields the children in document order.
     for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]);
   }
-  const texts = new Set<string>();
-  for (const text of [strings.join(" "), ...joins, ...strings]) {
-    if (text.trim() !== "") texts.add(text);
+  if (strings.length === 0) return [];
+  for (const word of strings) {
+    if (!SHELL_SAFE.test(word)) extras.push({ text: word, words: [word] });
   }
-  return [...texts];
+  const first = strings.length === 1 ? (strings[0] as string) : shellJoin(strings);
+  const seen = new Set([first]);
+  const unique = extras.filter(({ text }) => !seen.has(text) && seen.add(text));
+  const kept = MCP_MAX_FIELD_TEXTS - 1;
+  if (unique.length <= kept) return [first, ...unique.map(({ text }) => text)];
+  const rest = unique
+    .slice(kept - 1)
+    .map(({ words }) => words.join(" ").replace(QUOTE_CHARS, " "))
+    .join("\n");
+  return [first, ...unique.slice(0, kept - 1).map(({ text }) => text), rest];
 }
 
 /**
@@ -262,7 +300,7 @@ function fieldTexts(value: unknown): string[] {
  *   another: no field can be read with certainty past the cut.
  * - **Parses as a JSON object:** the one text the executing fields give (see the tables above and
  *   {@link mcpCommandTexts}), so a line break in a SQL argument is a real line break; the whole
- *   text when they give two or more, as an array or object holding two or more strings does;
+ *   text when they give two or more, as an argv with an item that needs quoting does;
  *   `undefined` when they give none.
  * - **Does not parse** (an input cut at the end, or not JSON): one left-to-right scan of the
  *   text, see {@link scanTopLevelFields}. It reads the depth-1 string fields it can, decoded

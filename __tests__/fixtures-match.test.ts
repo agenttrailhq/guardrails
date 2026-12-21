@@ -146,7 +146,8 @@ const HOLDERS: readonly (readonly [string, (text: string) => unknown])[] = [
 /**
  * Each MCP block fixture that parses as an object, with every string command field moved into
  * an array or object, parsed and with text after the object (scanned). The strings such a value
- * holds are each read on their own, so every guardrail still blocks it.
+ * holds are each read on their own, so every guardrail still blocks it, and an allowed command
+ * held the same way is still allowed.
  */
 function heldVariants(
   fixture: Fixture,
@@ -191,5 +192,21 @@ describe("every guardrail's MCP block fixtures, with the command held in an arra
   it("covers the MCP block fixtures", () => {
     const variants = RULES.flatMap((rule) => rule.fixtures.block.flatMap(heldVariants));
     expect(variants.length).toBeGreaterThan(300);
+  });
+});
+
+describe("every guardrail's MCP allow fixtures, with the command held in an array or object", () => {
+  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+    const held = rule.fixtures.allow.flatMap((fixture) =>
+      heldVariants(fixture)
+        .filter((variant) => ruleMatches(rule, variant.fixture))
+        .map((variant) => `${variant.name}: ${variant.fixture.command}`),
+    );
+    expect(held).toEqual([]);
+  });
+
+  it("covers the MCP allow fixtures", () => {
+    const variants = RULES.flatMap((rule) => rule.fixtures.allow.flatMap(heldVariants));
+    expect(variants.length).toBeGreaterThan(200);
   });
 });

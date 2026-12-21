@@ -171,8 +171,9 @@ export const ddRmRfAbsolute: Rule = {
       // The same command under the other generic argument names, on an unmapped tool.
       mcp({ cmd: "rm -rf /" }),
       mcp({ script: "rm -rf /" }),
-      // An executing field that holds an array or an object: each string it holds is read on its
-      // own, all of them joined, and each array's string items joined (an argv).
+      // An executing field that holds an array or an object: its strings shell-quoted and joined,
+      // each array's string items joined the same way (an argv), and each string that needs
+      // quoting read on its own.
       mcp({ cmd: ["sh", "-c", "rm -rf /"] }),
       mcp({ command: ["rm", "-rf", "/srv/data"] }, "mcp__dc__start_process"),
       mcp({ argv: ["rm", "-rf", "/srv/data"] }, "mcp__x__run_process"),
@@ -188,7 +189,19 @@ export const ddRmRfAbsolute: Rule = {
       mcp({ command: { program: "rm", args: ["-rf", "/"] } }),
       // A string field beside an array field does not hide it.
       mcp({ cmd: ["rm", "-rf", "/"], script: "ls" }),
-      // The same through the scan, when junk after the object stops it parsing.
+      // A quote in a sibling string is joined as its own quoted word, so it quotes nothing else.
+      mcp({ command: { pre: 'echo "', program: "rm", args: ["-rf", "/"], post: '"' } }),
+      mcp({ command: { a: "grep '", program: "rm", args: ["-rf", "/"], b: "'" } }),
+      mcp({ command: { x: 'git commit -m "', program: "rm", args: ["-rf", "/"], y: '"' } }),
+      mcp({ command: { p: 'echo "', program: "rm", flags: ["-rf"], target: "/", q: '"' } }),
+      mcp({ cmd: ['echo "', ["rm", "-rf", "/"], '"'] }),
+      // Past MCP_MAX_FIELD_TEXTS a field's last text holds the rest, so padding hides nothing.
+      mcp({ cmd: ["rm", "-rf", "/", ...Array.from({ length: 40 }, (_, i) => ` p${i}`)] }),
+      mcp({
+        command: { pad: Array.from({ length: 40 }, (_, i) => ` p${i}`), line: "cd r\nrm -rf /" },
+      }),
+      // The same through the scan, when junk after the object stops it parsing. A reader that
+      // takes an input that does not parse as one whole text matches these as well.
       { tool: "mcp__srv__run", command: '{"cmd":["sh","-c","rm -rf /"]} x' },
       { tool: "mcp__srv__run", command: '{"command":{"line":"rm -rf /"}} x' },
       // A mapped tool: `MCP_COMMAND_FIELDS` names the field that runs it.

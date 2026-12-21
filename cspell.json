@@ -69,6 +69,7 @@
     "riscv",
     "rollup",
     "serde",
+    "shlex",
     "sidechain",
     "siginfo",
     "stackback",

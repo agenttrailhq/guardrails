@@ -77,10 +77,11 @@ describe("a whole input", () => {
     expect(mcpCommandText(RUN, json({ meta: { command: "rm -rf /" } }))).toBe(undefined);
   });
 
-  it("reads an array of two or more strings whole, since it gives several texts", () => {
-    const argv = json({ command: ["rm", "-rf", "/"] });
+  it("reads a field that gives several texts whole", () => {
+    const argv = json({ command: ["sh", "-c", "rm -rf /"] });
     expect(mcpCommandText(RUN, argv)).toBe(argv);
-    // One string in an object gives one text: the string.
+    // Words that need no quoting give one text, their join; so does one string in an object.
+    expect(mcpCommandText(RUN, json({ command: ["rm", "-rf", "/"] }))).toBe("rm -rf /");
     expect(mcpCommandText(RUN, json({ command: { line: "rm -rf /" } }))).toBe("rm -rf /");
   });
 
@@ -266,13 +267,34 @@ describe("mcpCommandTexts", () => {
     const rows: readonly Row[] = [
       { name: "a string", input: { command: "rm -rf /" }, texts: [["rm -rf /", "command"]] },
       {
-        name: "an argv array: joined, then each item",
+        name: "an argv array: shell-quoted and joined, then each item that needs quoting",
         input: { cmd: ["sh", "-c", "rm -rf /"] },
         texts: [
-          ["sh -c rm -rf /", "cmd"],
-          ["sh", "cmd"],
-          ["-c", "cmd"],
+          ["sh -c 'rm -rf /'", "cmd"],
           ["rm -rf /", "cmd"],
+        ],
+      },
+      {
+        name: "an argv array of plain words: their join",
+        input: { cmd: ["rm", "-rf", "/srv/data"] },
+        texts: [["rm -rf /srv/data", "cmd"]],
+      },
+      {
+        name: "a single quote inside an item, quoted as shlex.join does",
+        input: { cmd: ["echo", "it's"] },
+        texts: [
+          [`echo 'it'"'"'s'`, "cmd"],
+          ["it's", "cmd"],
+        ],
+      },
+      {
+        name: "a quote in a sibling string stays inside its own quoted word",
+        input: { command: { pre: 'echo "', program: "rm", args: ["-rf", "/"], post: '"' } },
+        texts: [
+          [`'echo "' rm -rf / '"'`, "command"],
+          ["-rf /", "command"],
+          ['echo "', "command"],
+          ['"', "command"],
         ],
       },
       {
@@ -288,60 +310,39 @@ describe("mcpCommandTexts", () => {
       {
         name: "an array inside an object: its items joined",
         input: { command: { args: ["rm", "-rf", "/"] } },
-        texts: [
-          ["rm -rf /", "command"],
-          ["rm", "command"],
-          ["-rf", "command"],
-          ["/", "command"],
-        ],
+        texts: [["rm -rf /", "command"]],
       },
       {
-        name: "a program and its args: every string joined, then the array, then each",
+        name: "a program and its args: every string joined, then the array's own join",
         input: { command: { program: "rm", args: ["-rf", "/"] } },
         texts: [
           ["rm -rf /", "command"],
           ["-rf /", "command"],
-          ["rm", "command"],
-          ["-rf", "command"],
-          ["/", "command"],
         ],
       },
       {
         name: "a nested argv array",
         input: { cmd: [["rm", "-rf", "/"]] },
-        texts: [
-          ["rm -rf /", "cmd"],
-          ["rm", "cmd"],
-          ["-rf", "cmd"],
-          ["/", "cmd"],
-        ],
+        texts: [["rm -rf /", "cmd"]],
       },
       {
         name: "an argv array with a number or null: skipped in the join",
         input: { cmd: ["rm", "-rf", "/", 1, null, true] },
-        texts: [
-          ["rm -rf /", "cmd"],
-          ["rm", "cmd"],
-          ["-rf", "cmd"],
-          ["/", "cmd"],
-        ],
+        texts: [["rm -rf /", "cmd"]],
       },
       {
         name: "a mixed argv array with a line break",
         input: { cmd: ["sh", "-c", "cd r\nrm -rf /", 0] },
         texts: [
-          ["sh -c cd r\nrm -rf /", "cmd"],
-          ["sh", "cmd"],
-          ["-c", "cmd"],
+          ["sh -c 'cd r\nrm -rf /'", "cmd"],
           ["cd r\nrm -rf /", "cmd"],
         ],
       },
       {
-        name: "an object nested in an array: all strings, then the array's own, then each",
+        name: "an object nested in an array: all strings joined, then the one that needs quoting",
         input: { cmd: ["sh", 1, { run: "rm -rf /" }] },
         texts: [
-          ["sh rm -rf /", "cmd"],
-          ["sh", "cmd"],
+          ["sh 'rm -rf /'", "cmd"],
           ["rm -rf /", "cmd"],
         ],
       },
@@ -360,19 +361,13 @@ describe("mcpCommandTexts", () => {
       {
         name: "a repeated string is read once",
         input: { cmd: ["ls", "ls"] },
-        texts: [
-          ["ls ls", "cmd"],
-          ["ls", "cmd"],
-        ],
+        texts: [["ls ls", "cmd"]],
       },
       {
         name: "an array beside a string: both, in table order",
         input: { cmd: ["rm", "-rf", "/"], script: "ls" },
         texts: [
           ["rm -rf /", "cmd"],
-          ["rm", "cmd"],
-          ["-rf", "cmd"],
-          ["/", "cmd"],
           ["ls", "script"],
         ],
       },
@@ -385,12 +380,7 @@ describe("mcpCommandTexts", () => {
       {
         name: "run_process reads its argv array",
         input: { argv: ["rm", "-rf", "/"] },
-        texts: [
-          ["rm -rf /", "argv"],
-          ["rm", "argv"],
-          ["-rf", "argv"],
-          ["/", "argv"],
-        ],
+        texts: [["rm -rf /", "argv"]],
         tool: "mcp__commands__run_process",
       },
       {
@@ -421,8 +411,6 @@ describe("mcpCommandTexts", () => {
       ]);
       expect(mcpCommandTexts(RUN, '{"command":"ls","command":["a","b"]} x')).toEqual([
         field("a b", "command"),
-        field("a", "command"),
-        field("b", "command"),
       ]);
     });
 
@@ -430,8 +418,7 @@ describe("mcpCommandTexts", () => {
       const spaced = '{ "command" : { "line" : "rm -rf /" , "n" : [ 1 , "x" ] } }';
       expect(mcpCommandTexts(RUN, spaced)).toEqual(mcpCommandTexts(RUN, `${spaced} x`));
       expect(mcpCommandTexts(RUN, spaced)).toEqual([
-        field("rm -rf / x", "command"),
-        field("x", "command"),
+        field("'rm -rf /' x", "command"),
         field("rm -rf /", "command"),
       ]);
     });
@@ -448,14 +435,33 @@ describe("mcpCommandTexts", () => {
       expect(mcpCommandTexts(SEND, message)).toEqual([]);
     });
 
-    it(`reads the whole input when one field gives more than ${MCP_MAX_FIELD_TEXTS} texts`, () => {
-      const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`);
-      // n strings give n + 1 texts: the join, then each.
-      const most = json({ cmd: words(MCP_MAX_FIELD_TEXTS - 1) });
-      expect(mcpCommandTexts(RUN, most)).toHaveLength(MCP_MAX_FIELD_TEXTS);
-      const over = json({ cmd: words(MCP_MAX_FIELD_TEXTS) });
-      expect(mcpCommandTexts(RUN, over)).toEqual([{ text: over, whole: true }]);
-      expect(mcpCommandTexts(RUN, `${over} x`)).toEqual([{ text: `${over} x`, whole: true }]);
+    it(`caps each field at ${MCP_MAX_FIELD_TEXTS} texts, the last holding the rest`, () => {
+      // Each string here needs quoting, so n strings give n + 1 texts: the join, then each.
+      const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i} "x"`);
+      const most = mcpCommandTexts(RUN, json({ cmd: words(MCP_MAX_FIELD_TEXTS - 1) }));
+      expect(most).toHaveLength(MCP_MAX_FIELD_TEXTS);
+      expect(most.at(-1)).toEqual(field(`w14 "x"`, "cmd"));
+      const over = json({ cmd: words(MCP_MAX_FIELD_TEXTS + 1), script: "ls" });
+      const texts = mcpCommandTexts(RUN, over);
+      expect(texts).toHaveLength(MCP_MAX_FIELD_TEXTS + 1);
+      expect(texts.every(({ whole }) => !whole)).toBe(true);
+      expect(texts[0]?.text).toBe(
+        words(MCP_MAX_FIELD_TEXTS + 1)
+          .map((w) => `'${w}'`)
+          .join(" "),
+      );
+      // The rest, one per line and with quotes blanked, so no quoting can exempt them.
+      expect(texts[MCP_MAX_FIELD_TEXTS - 1]).toEqual(field("w14  x \nw15  x \nw16  x ", "cmd"));
+      // Another field's texts are its own.
+      expect(texts[MCP_MAX_FIELD_TEXTS]).toEqual(field("ls", "script"));
+      expect(mcpCommandTexts(RUN, `${over} x`)).toEqual(texts);
+    });
+
+    it("keeps a command held past the cap", () => {
+      const pad = Array.from({ length: 300 }, (_, i) => ` p${i}`);
+      const texts = mcpCommandTexts(RUN, json({ command: { pad, line: "cd r\nrm -rf /" } }));
+      expect(texts.length).toBeLessThanOrEqual(MCP_MAX_FIELD_TEXTS);
+      expect(texts.at(-1)?.text.split("\n")).toContain("rm -rf /");
     });
 
     it("reads a container cut at the end as the whole input, as before", () => {
