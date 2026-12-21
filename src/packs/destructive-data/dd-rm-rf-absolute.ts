@@ -171,12 +171,21 @@ export const ddRmRfAbsolute: Rule = {
       // The same command under the other generic argument names, on an unmapped tool.
       mcp({ cmd: "rm -rf /" }),
       mcp({ script: "rm -rf /" }),
-      // An executing field that holds an argv array is read joined; one that holds an object is
-      // read as its JSON, so a command nested in it is still seen.
+      // An executing field that holds an array or an object: each string it holds is read on its
+      // own, all of them joined, and each array's string items joined (an argv).
       mcp({ cmd: ["sh", "-c", "rm -rf /"] }),
       mcp({ command: ["rm", "-rf", "/srv/data"] }, "mcp__dc__start_process"),
+      mcp({ argv: ["rm", "-rf", "/srv/data"] }, "mcp__x__run_process"),
       mcp({ command: { line: "rm -rf /" } }),
+      mcp({ command: { line: "cd repo\nrm -rf /" } }),
+      mcp({ command: { line: 'rm -rf "/srv"' } }),
       mcp({ cmd: ["sh", "-c", { run: "rm -rf /" }] }),
+      mcp({ cmd: ["sh", "-c", "cd repo\nrm -rf /", 0] }),
+      mcp({ cmd: [["rm", "-rf", "/"]] }),
+      mcp({ cmd: ["rm", "-rf", "/", 1] }),
+      mcp({ cmd: ["rm", "-rf", "/", null] }),
+      mcp({ command: { args: ["rm", "-rf", "/"] } }),
+      mcp({ command: { program: "rm", args: ["-rf", "/"] } }),
       // A string field beside an array field does not hide it.
       mcp({ cmd: ["rm", "-rf", "/"], script: "ls" }),
       // The same through the scan, when junk after the object stops it parsing.

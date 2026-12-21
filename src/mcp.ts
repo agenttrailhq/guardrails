@@ -9,8 +9,8 @@
  * call runs. For `Bash` and `PowerShell` that is the whole command. For an MCP call it is the
  * argument fields that execute: the generic fields `MCP_GENERIC_COMMAND_FIELDS` on every tool,
  * plus the fields `MCP_COMMAND_FIELDS` lists for the tool, each a top-level field. A string is
- * read as it is; an array or an object is read as its serialized JSON, and an array of strings
- * also as its items joined with spaces (an argv); a number, a boolean or null is not read. Other
+ * read as it is; an array or an object is read as the strings it holds, each on its own and
+ * joined with spaces (an argv); a number, a boolean or null is not read. Other
  * arguments, such as a ticket description or a chat message, are not read; a field with one of
  * those names is, whatever it holds. Each such field is read on its own, the guardrail evaluated
  * once per text (see `mcpCommandTexts`); where no field can be read on its own, the call's whole
@@ -45,8 +45,8 @@ export const MCP_COMMAND_FIELDS: Readonly<Record<string, readonly string[]>> = {
   execute_command: ["command"],
   // iTerm: text written to the active terminal, usually a command.
   write_to_terminal: ["command"],
-  // mcp-server-commands: a shell command line. Its `argv` form is an array and is not read.
-  run_process: ["command_line"],
+  // mcp-server-commands: a shell command line, or the same command as an argv array.
+  run_process: ["command_line", "argv"],
   // mcp-server-commands, earlier releases.
   run_command: ["command"],
   // The PostgreSQL reference server (`sql`); MotherDuck names the argument `query`.
@@ -124,7 +124,7 @@ export interface McpCommandText {
   /**
    * `true` when `text` is the whole serialized input, read whole because no field can be read on
    * its own (see {@link mcpCommandTexts}); `false` when it is read from one field: a string's
-   * decoded value, an array's or object's serialized JSON, or an array of strings joined.
+   * decoded value, or a string an array or object holds, alone or joined with the others.
    */
   readonly whole: boolean;
   /** The field the text was read from; absent when `whole`. */
@@ -140,17 +140,21 @@ export interface McpCommandText {
  * Each executing field gives, by the type of its value (see {@link fieldTexts}):
  *
  * - a non-empty string: its decoded value;
- * - an array whose items are all strings: the items joined with single spaces, the argv a process
- *   runner executes (`["sh","-c","rm -rf /"]` → `sh -c rm -rf /`), and then the array's serialized
- *   JSON;
- * - any other non-empty array, or a non-empty object: its serialized JSON, so a command held in a
- *   nested value (`{"line":"rm -rf /"}`) is still read;
- * - an empty string, array or object, a number, a boolean or null: nothing.
+ * - an array or an object: the strings it holds at any depth, decoded, each read as a command
+ *   (`{"line":"cd r\nrm -rf /"}` → `cd r` + line break + `rm -rf /`), plus these joins with
+ *   single spaces, so an argv split across items is read as the command line it runs:
+ *   - all the strings the value holds, in document order (`{"program":"rm","args":["-rf","/"]}`
+ *     → `rm -rf /`);
+ *   - each array's own string items, at any depth, with numbers, booleans, null and nested
+ *     containers skipped (`[["rm","-rf","/"]]` and `["rm","-rf","/",1]` → `rm -rf /`);
+ * - a number, a boolean, null, or an empty string: nothing.
  *
- * Every such text is an entry with `whole: false` and that `field`. A container nested too deep
- * to serialize makes the whole input the one entry instead. A field that is not executing
- * is never read, whatever it holds, so a message tool's structured argument (`{"blocks":[…]}`)
- * gives no text.
+ * Duplicate and blank texts are dropped. Object keys are not read. Every text is an entry with
+ * `whole: false` and that `field`. A field that is not executing is never read, whatever it holds,
+ * so a message tool's structured argument (`{"blocks":[…]}`) gives no text.
+ *
+ * A join drops the quoting the items had, so an argv whose item only names a command
+ * (`["echo","rm -rf /"]`) reads as that command; so does prose held in an executing field.
  *
  * The fields are those {@link mcpCommandText} reads. The whole serialized input is the one entry,
  * with `whole: true`, wherever no field can be read on its own:
@@ -159,7 +163,7 @@ export interface McpCommandText {
  * - it stops before its top-level object closes (cut at the end, or broken JSON);
  * - it parses but not as an object, or no field is found in text that does not parse, on a
  *   mapped tool. An unmapped tool has no command text then;
- * - an executing field holds an array or object nested too deep for `JSON.stringify`.
+ * - an executing field gives more than {@link MCP_MAX_FIELD_TEXTS} texts.
  *
  * Unlike {@link mcpCommandText}, two or more texts are not read as the whole input: each is its
  * own entry.
@@ -198,36 +202,54 @@ export function mcpCommandTexts(tool: string, serialized: string): readonly McpC
   const texts: McpCommandText[] = [];
   for (const field of fields) {
     const own = fieldTexts(read(field));
-    // A container too deep to serialize cannot be read on its own.
-    if (own === undefined) return whole;
+    if (own.length > MCP_MAX_FIELD_TEXTS) return whole;
     for (const text of own) texts.push({ text, whole: false, field });
   }
   return texts;
 }
 
 /**
- * The texts one executing field's value gives, as {@link mcpCommandTexts} lists them: a non-empty
- * string as it is; an array of strings joined with spaces, then as JSON; any other non-empty array
- * or object as JSON; anything else nothing. The JSON is `JSON.stringify` of the parsed value, so a
- * whole input and a scanned one give the same text.
- *
- * `undefined` when the value cannot be serialized: `JSON.parse` accepts nesting far deeper than
- * `JSON.stringify` can recurse, which throws a `RangeError` there.
+ * The most texts one executing field is read as. A field that gives more (an array or object
+ * holding that many distinct strings) makes the whole serialized input the one text, so an engine
+ * evaluates each guardrail a bounded number of times per call.
  */
-function fieldTexts(value: unknown): string[] | undefined {
+export const MCP_MAX_FIELD_TEXTS = 256;
+
+/**
+ * The texts one executing field's value gives, as {@link mcpCommandTexts} lists them: a non-empty
+ * string as it is; for an array or object, the join of every string it holds, then each array's
+ * own string items joined, then each string on its own, without duplicates or blank texts.
+ *
+ * One pass over the value with an explicit stack, so nesting of any depth is read without
+ * recursion, and each string lands in at most three texts: linear in the value's size. Both the
+ * parsed and the scanned input hand it a value from `JSON.parse`, so they give the same texts.
+ */
+function fieldTexts(value: unknown): string[] {
   if (typeof value === "string") return value === "" ? [] : [value];
   if (value === null || typeof value !== "object") return [];
-  const empty = Array.isArray(value) ? value.length === 0 : Object.keys(value).length === 0;
-  if (empty) return [];
-  let json: string;
-  try {
-    json = JSON.stringify(value);
-  } catch {
-    return undefined;
+  const strings: string[] = [];
+  const joins: string[] = [];
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node === "string") {
+      strings.push(node);
+      continue;
+    }
+    if (node === null || typeof node !== "object") continue;
+    const children: unknown[] = Array.isArray(node) ? node : Object.values(node);
+    if (Array.isArray(node)) {
+      const words = node.filter((item): item is string => typeof item === "string");
+      if (words.length > 0) joins.push(words.join(" "));
+    }
+    // Reversed, so the stack yields the children in document order.
+    for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]);
   }
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return [json];
-  const argv = value.join(" ");
-  return argv.trim() === "" ? [json] : [argv, json];
+  const texts = new Set<string>();
+  for (const text of [strings.join(" "), ...joins, ...strings]) {
+    if (text.trim() !== "") texts.add(text);
+  }
+  return [...texts];
 }
 
 /**
@@ -240,8 +262,8 @@ function fieldTexts(value: unknown): string[] | undefined {
  *   another: no field can be read with certainty past the cut.
  * - **Parses as a JSON object:** the one text the executing fields give (see the tables above and
  *   {@link mcpCommandTexts}), so a line break in a SQL argument is a real line break; the whole
- *   text when they give two or more, which an array of strings always does (its argv and its
- *   JSON); `undefined` when they give none.
+ *   text when they give two or more, as an array or object holding two or more strings does;
+ *   `undefined` when they give none.
  * - **Does not parse** (an input cut at the end, or not JSON): one left-to-right scan of the
  *   text, see {@link scanTopLevelFields}. It reads the depth-1 string fields it can, decoded
  *   exactly as `JSON.parse` would, and stops at the end of the text or the first character that

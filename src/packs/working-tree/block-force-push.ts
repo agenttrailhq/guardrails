@@ -34,6 +34,9 @@ export const blockForcePush: Rule = {
       bash("git push origin main --force"),
       // A harmless second command field changes nothing: each field is read on its own.
       mcp({ command: 'git push origin "+main"', cmd: "echo ok" }, "mcp__srv__run"),
+      // The same commands held in an object under an MCP command field, each string read on its own.
+      mcp({ command: { line: 'git push origin "+main"' } }, "mcp__srv__run"),
+      mcp({ command: { line: "cd repo\ngit push --force origin main" } }),
       // Cut at the end inside a quoted mention: the field is read as the whole input, so the cut
       // cannot leave a quote open that turns the text into an exempt mention.
       mcpCutAtEnd(

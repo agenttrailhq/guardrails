@@ -20,6 +20,9 @@ import { describe, expect, it } from "vitest";
 import {
   type Fixture,
   type MatchCondition,
+  MCP_COMMAND_FIELDS,
+  MCP_CUT_MARKER,
+  MCP_GENERIC_COMMAND_FIELDS,
   mcpCommandTexts,
   RULES,
   type Rule,
@@ -124,5 +127,69 @@ describe("every guardrail's fixtures, through its match", () => {
     const missed = rule.fixtures.block.filter((fixture) => !ruleMatches(rule, fixture));
     const caught = rule.fixtures.allow.filter((fixture) => ruleMatches(rule, fixture));
     expect({ missed, caught }).toEqual({ missed: [], caught: [] });
+  });
+});
+
+/** Every field name any MCP tool reads as command text. */
+const COMMAND_FIELD_NAMES = new Set([
+  ...MCP_GENERIC_COMMAND_FIELDS,
+  ...Object.values(MCP_COMMAND_FIELDS).flat(),
+]);
+
+/** Ways to hold a command string in an array or object instead of a string. */
+const HOLDERS: readonly (readonly [string, (text: string) => unknown])[] = [
+  ["an object", (text) => ({ line: text })],
+  ["a mixed array", (text) => [text, 0]],
+  ["a nested array", (text) => [[text]]],
+];
+
+/**
+ * Each MCP block fixture that parses as an object, with every string command field moved into
+ * an array or object, parsed and with text after the object (scanned). The strings such a value
+ * holds are each read on their own, so every guardrail still blocks it.
+ */
+function heldVariants(
+  fixture: Fixture,
+): { name: string; fixture: { tool: string; command: string } }[] {
+  if (!("command" in fixture) || !isMcp(toCall(fixture))) return [];
+  if (fixture.command.includes(MCP_CUT_MARKER)) return [];
+  let input: unknown;
+  try {
+    input = JSON.parse(fixture.command);
+  } catch {
+    return [];
+  }
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return [];
+  const record = input as Record<string, unknown>;
+  const keys = Object.keys(record).filter(
+    (key) => COMMAND_FIELD_NAMES.has(key) && typeof record[key] === "string",
+  );
+  if (keys.length === 0) return [];
+  return HOLDERS.flatMap(([holder, hold]) => {
+    const moved = JSON.stringify(
+      Object.fromEntries(
+        Object.entries(record).map(([k, v]) => [k, keys.includes(k) ? hold(v as string) : v]),
+      ),
+    );
+    return [
+      { name: holder, fixture: { tool: fixture.tool, command: moved } },
+      { name: `${holder}, scanned`, fixture: { tool: fixture.tool, command: `${moved} x` } },
+    ];
+  });
+}
+
+describe("every guardrail's MCP block fixtures, with the command held in an array or object", () => {
+  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+    const missed = rule.fixtures.block.flatMap((fixture) =>
+      heldVariants(fixture)
+        .filter((variant) => !ruleMatches(rule, variant.fixture))
+        .map((variant) => `${variant.name}: ${variant.fixture.command}`),
+    );
+    expect(missed).toEqual([]);
+  });
+
+  it("covers the MCP block fixtures", () => {
+    const variants = RULES.flatMap((rule) => rule.fixtures.block.flatMap(heldVariants));
+    expect(variants.length).toBeGreaterThan(300);
   });
 });

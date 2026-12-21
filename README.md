@@ -501,26 +501,31 @@ points:
   top-level field is read, its name matched exactly: a field nested inside another argument, or a name
   in another case, is not. What it holds decides what is read:
   - a string: its decoded value;
-  - an array of strings: the items joined with spaces, the argv a process runner executes
-    (`{"cmd":["sh","-c","rm -rf /"]}` reads `sh -c rm -rf /`), and also the array's serialized JSON;
-  - any other array, or an object: its serialized JSON (`{"command":{"line":"rm -rf /"}}` reads
-    `{"line":"rm -rf /"}`), so a command nested in it is still matched;
-  - a number, a boolean, null, or an empty string, array or object: nothing.
+  - an array or an object: every string it holds, at any depth, decoded and read on its own
+    (`{"command":{"line":"cd r\nrm -rf /"}}` reads `cd r`, a line break, `rm -rf /`); all those strings
+    joined with spaces, in order (`{"command":{"program":"rm","args":["-rf","/"]}}` reads `rm -rf /`);
+    and each array's own string items joined with spaces, skipping numbers, booleans, null and nested
+    containers, the argv a process runner executes (`{"cmd":["sh","-c","rm -rf /"]}` reads
+    `sh -c rm -rf /`, `[["rm","-rf","/"]]` and `["rm","-rf","/",1]` read `rm -rf /`). Object keys are
+    not read, and duplicate or blank texts are dropped;
+  - a number, a boolean, null, or an empty string: nothing.
 - `MCP_COMMAND_FIELDS` adds the top-level fields that execute on a tool with other names for them, keyed by the
   tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
-  example `start_process` → `command`, `execute_sql` → `query` and `sql`, `run_sql` → `sql`. Two
+  example `start_process` → `command`, `run_process` → `command_line` and `argv`, `execute_sql` →
+  `query` and `sql`, `run_sql` → `sql`. Two
   servers can name different tools alike, which is why a mapped tool reads the generic fields as well.
 - `mcpCommandTexts(tool, serializedInput)` returns the texts `command` conditions read: one entry per
-  text a field gives (as above; an array of strings gives two), as `{ text, whole: false, field }`. Where no
+  text a field gives (as above; an array or object usually gives several), as
+  `{ text, whole: false, field }`. Where no
   field can be read on its own, the one entry is the whole serialized input, `{ text, whole: true }`:
   an input capped in the middle (it carries the `…[truncated]…` marker), one that stops before its
   top-level object closes (cut at the end, or broken JSON), on a mapped tool an input that is not an
-  object or in which no field is found, and an input whose command field nests an array or object too
-  deep to serialize. An empty list means the call has no command text. Text that does not parse is
+  object or in which no field is found, and an input with a command field that gives more than
+  `MCP_MAX_FIELD_TEXTS` (256) texts. An empty list means the call has no command text. Text that does not parse is
   scanned with the same decoding as `JSON.parse`, and gives the same texts.
 - `mcpCommandText(tool, serializedInput)` is the single-string form: the one entry's text, `undefined`
-  for none, and the whole serialized input when there are two or more entries (always so for an array of
-  strings). It is kept for
+  for none, and the whole serialized input when there are two or more entries (as an array or object
+  holding two or more strings gives). It is kept for
   compatibility; read MCP calls with `mcpCommandTexts`.
 - All of these are also exported alone from `@agenttrail/guardrails/mcp`, which imports nothing.
 
@@ -539,7 +544,7 @@ whole input in every pass. No guardrail in this package does that: a test allows
 only on `block-hardcoded-secrets`, where every condition, its exemptions included, reads `content`.
 
 `whole` says which kind of text an entry is: `false` for text read from one field (a string's decoded
-value, an argv joined, or an array's or object's JSON), read as a shell command; `true` for the serialized input, read whole because no field could be read on its own with
+value, or a string an array or object holds, alone or joined with the others), read as a shell command; `true` for the serialized input, read whole because no field could be read on its own with
 certainty. Both are matched by the same conditions; the flag is there for an engine that reports or
 logs what it read.
 
@@ -560,7 +565,7 @@ issue description or a chat message, matches no command guardrail. A `content` c
 input. `block-hardcoded-secrets` is the one `content` guardrail, because a key leaks wherever it is
 written.
 
-Five limits follow:
+Six limits follow:
 
 1. **A command in a field with another name is not read.** An unmapped tool that runs a command from a
    field such as `code`, `input` or `args`, or a database tool with an unmapped name that keeps its
@@ -581,6 +586,12 @@ Five limits follow:
 5. **A checker that does not split the input reads all of it.** It then matches the words in any
    argument, exempts no quoted mention (JSON does not start with a carrier verb), and may miss a
    start-anchored pattern inside the JSON.
+6. **An array or object in a command field is read without its quoting.** Its strings are joined with
+   spaces, so an item that only names a command is read as one: `["git","commit","-m","rm -rf / is
+   dangerous"]` and `["echo","rm -rf /"]` are held, as the unquoted `git commit -m rm -rf / is
+   dangerous` would be. Prose held in a command field as an object (`{"note":"never run rm -rf /"}`) is
+   held the same way. Its only effect is a false hold. A command split across two top-level fields
+   (`{"command":"rm","args":["-rf","/"]}`) is not joined: only the command fields are read (limit 1).
 
 File guardrails match by path on whichever file tool a client uses. No guardrail is shell-only by design; a
 guardrail that does not reach an MCP tool does so because its pattern, not its label, does not match the
