@@ -195,7 +195,24 @@ export const ddRmRfAbsolute: Rule = {
       mcp({ command: { x: 'git commit -m "', program: "rm", args: ["-rf", "/"], y: '"' } }),
       mcp({ command: { p: 'echo "', program: "rm", flags: ["-rf"], target: "/", q: '"' } }),
       mcp({ cmd: ['echo "', ["rm", "-rf", "/"], '"'] }),
-      // Past MCP_MAX_FIELD_TEXTS a field's last text holds the rest, so padding hides nothing.
+      // A lone quote or a carrier in another member: an object's adjacent members are also read
+      // on their own, so the run of `program` and `args` is read without them.
+      mcp({ command: { a: "echo", b: '"', program: "rm", args: ["-rf", "/"], c: '"' } }),
+      mcp({ command: { a: "grep", b: '"', program: "rm", args: ["-rf", "/"], c: '"' } }),
+      mcp({
+        command: {
+          a: "git",
+          b: "commit",
+          c: "-m",
+          d: '"',
+          program: "rm",
+          args: ["-rf", "/"],
+          e: '"',
+        },
+      }),
+      mcp({ command: { a: "echo", b: "`", program: "rm", args: ["-rf", "/"], c: "`" } }),
+      mcp({ command: { p: "echo", q: '"', program: "rm", flags: ["-rf"], target: "/", r: '"' } }),
+      // Past MCP_MAX_FIELD_TEXTS a field's other texts are still read, so padding hides nothing.
       mcp({ cmd: ["rm", "-rf", "/", ...Array.from({ length: 40 }, (_, i) => ` p${i}`)] }),
       mcp({
         command: { pad: Array.from({ length: 40 }, (_, i) => ` p${i}`), line: "cd r\nrm -rf /" },

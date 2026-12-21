@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { PACKS, RULES, RULES_BY_PACK } from "../src/index.js";
+import { mcpCommandTexts, PACKS, RULES, RULES_BY_PACK } from "../src/index.js";
 
 describe("rule ids", () => {
   it("are unique across the whole corpus", () => {
@@ -64,13 +64,27 @@ describe("no two rules are near-duplicates", () => {
   /**
    * A deliberately small stand-in for the evaluator, which is not part of this
    * package. It is used ONLY to compare two rules against each other, never to
-   * prove a rule works.
+   * prove a rule works. An MCP call is tried with its serialized input and with each text
+   * `mcpCommandTexts` gives, and matches when any one of them does.
    */
   function roughlyMatches(
     match: (typeof RULES)[number]["match"],
     fixture: { tool: string; command?: string; file_path?: string },
   ): boolean {
-    const text = "command" in fixture ? fixture.command : undefined;
+    const raw = "command" in fixture ? fixture.command : undefined;
+    if (raw === undefined || !fixture.tool.toLowerCase().startsWith("mcp__")) {
+      return roughlyMatchesText(match, fixture, raw);
+    }
+    return [raw, ...mcpCommandTexts(fixture.tool, raw).map(({ text }) => text)].some((text) =>
+      roughlyMatchesText(match, fixture, text),
+    );
+  }
+
+  function roughlyMatchesText(
+    match: (typeof RULES)[number]["match"],
+    fixture: { tool: string },
+    text: string | undefined,
+  ): boolean {
     const one = (
       condition: (typeof RULES)[number]["match"]["any_of"] extends readonly (infer C)[] | undefined
         ? C
