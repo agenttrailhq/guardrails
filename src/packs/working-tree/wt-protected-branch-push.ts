@@ -51,9 +51,11 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const HEAD = `${GIT}(?!\\s+stash\\b)(?:${shell ? NOT_GIT : NOT_GIT_WORD}(?!${SP}push\\b)${CH})*?${SP}push\\b`;
   /**
    * Flags, then the first other word after `push`: the remote, never a destination. The word runs to
-   * the next blank or separator, quotes included.
+   * the next blank or separator, quotes included. The lookahead holds it to that whole word, so it
+   * is never split to find a destination inside it, and a match that fails does not retry at every
+   * shorter length.
    */
-  const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+[^\\s;&|-][^\\s;&|]*`;
+  const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+(?!-)[^\\s;&|]+(?![^\\s;&|])`;
   /** The rest of the command. */
   const SEG = `(?:${NOT_GIT_WORD}${CHC})*?`;
   /** The character before a destination: a blank, a JSON `\t`, `:`, or a brace list's `{` or `,`. */
