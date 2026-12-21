@@ -65,10 +65,18 @@ describe("a whole input", () => {
     );
   });
 
-  it("ignores non-string and empty fields, and nested keys", () => {
-    expect(mcpCommandText(RUN, json({ command: ["rm", "-rf", "/"] }))).toBe(undefined);
+  it("ignores scalar and empty fields, and nested keys", () => {
+    expect(mcpCommandText(RUN, json({ command: 42 }))).toBe(undefined);
     expect(mcpCommandText(RUN, json({ command: "" }))).toBe(undefined);
     expect(mcpCommandText(RUN, json({ meta: { command: "rm -rf /" } }))).toBe(undefined);
+  });
+
+  it("reads an array field whole, since it gives two texts (its argv and its JSON)", () => {
+    const argv = json({ command: ["rm", "-rf", "/"] });
+    expect(mcpCommandText(RUN, argv)).toBe(argv);
+    expect(mcpCommandText(RUN, json({ command: { line: "rm -rf /" } }))).toBe(
+      '{"line":"rm -rf /"}',
+    );
   });
 
   it("decodes the value, so a line break is a real line break", () => {
@@ -241,6 +249,122 @@ describe("a closed object followed by more text, which does not parse", () => {
 describe("mcpCommandTexts", () => {
   const field = (text: string, name: string) => ({ text, whole: false, field: name });
 
+  describe("an executing field that does not hold a string", () => {
+    interface Row {
+      readonly name: string;
+      readonly input: unknown;
+      /** Each text the call gives, with the field it is read from. */
+      readonly texts: readonly (readonly [string, string])[];
+      /** Read on an unmapped tool unless one is named. */
+      readonly tool?: string;
+    }
+    const rows: readonly Row[] = [
+      { name: "a string", input: { command: "rm -rf /" }, texts: [["rm -rf /", "command"]] },
+      {
+        name: "an argv array: joined, then as JSON",
+        input: { cmd: ["sh", "-c", "rm -rf /"] },
+        texts: [
+          ["sh -c rm -rf /", "cmd"],
+          ['["sh","-c","rm -rf /"]', "cmd"],
+        ],
+      },
+      {
+        name: "an object: as JSON",
+        input: { command: { line: "rm -rf /" } },
+        texts: [['{"line":"rm -rf /"}', "command"]],
+      },
+      {
+        name: "a mixed array: as JSON only",
+        input: { cmd: ["sh", 1, { run: "rm -rf /" }] },
+        texts: [['["sh",1,{"run":"rm -rf /"}]', "cmd"]],
+      },
+      { name: "a number", input: { command: 42 }, texts: [] },
+      { name: "a boolean", input: { command: true }, texts: [] },
+      { name: "null", input: { command: null }, texts: [] },
+      { name: "an empty array", input: { command: [] }, texts: [] },
+      { name: "an empty object", input: { command: {} }, texts: [] },
+      {
+        name: "an array of blank strings: as JSON only",
+        input: { cmd: ["", " "] },
+        texts: [['[""," "]', "cmd"]],
+      },
+      {
+        name: "an array beside a string: both, in table order",
+        input: { cmd: ["rm", "-rf", "/"], script: "ls" },
+        texts: [
+          ["rm -rf /", "cmd"],
+          ['["rm","-rf","/"]', "cmd"],
+          ["ls", "script"],
+        ],
+      },
+      {
+        name: "an object in a mapped tool's field",
+        input: { sql: { text: "DROP TABLE users" } },
+        texts: [['{"text":"DROP TABLE users"}', "sql"]],
+        tool: PG,
+      },
+      {
+        name: "a structured argument that is not an executing field: nothing",
+        input: { blocks: [{ type: "section", text: "rm -rf /" }], to: "s1" },
+        texts: [],
+        tool: SEND,
+      },
+    ];
+    const fields = (row: Row) => row.texts.map(([text, name]) => field(text, name));
+
+    it.each(rows)("$name, parsed", (row) => {
+      expect(mcpCommandTexts(row.tool ?? RUN, json(row.input))).toEqual(fields(row));
+    });
+
+    it.each(rows)("$name, scanned after junk stops it parsing", (row) => {
+      const broken = `${json(row.input)} x`;
+      // A mapped tool with none of its fields read reads the whole text when the scan is used.
+      const expected =
+        row.texts.length === 0 && row.tool === PG ? [{ text: broken, whole: true }] : fields(row);
+      expect(mcpCommandTexts(row.tool ?? RUN, broken)).toEqual(expected);
+    });
+
+    it("keeps the last of a repeated key, a scalar dropping the container before it", () => {
+      expect(mcpCommandTexts(RUN, '{"command":{"line":"rm -rf /"},"command":5} x')).toEqual([]);
+      expect(mcpCommandTexts(RUN, '{"command":5,"command":{"line":"ls"}} x')).toEqual([
+        field('{"line":"ls"}', "command"),
+      ]);
+      expect(mcpCommandTexts(RUN, '{"command":"ls","command":["a","b"]} x')).toEqual([
+        field("a b", "command"),
+        field('["a","b"]', "command"),
+      ]);
+    });
+
+    it("gives the same JSON text whether the input parses or is scanned", () => {
+      const spaced = '{ "command" : { "line" : "rm -rf /" , "n" : [ 1 , 2 ] } }';
+      expect(mcpCommandTexts(RUN, spaced)).toEqual(mcpCommandTexts(RUN, `${spaced} x`));
+      expect(mcpCommandTexts(RUN, spaced)).toEqual([
+        field('{"line":"rm -rf /","n":[1,2]}', "command"),
+      ]);
+    });
+
+    it("reads the whole input when a field nests too deep to serialize, parsed or scanned", () => {
+      const deep = `{"command":${"[".repeat(100_000)}${"]".repeat(100_000)}}`;
+      expect(mcpCommandTexts(RUN, deep)).toEqual([{ text: deep, whole: true }]);
+      expect(mcpCommandTexts(RUN, `${deep} x`)).toEqual([{ text: `${deep} x`, whole: true }]);
+      // The same nesting in a field that is not executing is never serialized.
+      const message = `{"blocks":${"[".repeat(100_000)}${"]".repeat(100_000)}}`;
+      expect(mcpCommandTexts(SEND, message)).toEqual([]);
+    });
+
+    it("reads a container cut at the end as the whole input, as before", () => {
+      const cut = '{"cmd":["sh","-c","rm -rf /"';
+      expect(mcpCommandTexts(RUN, cut)).toEqual([{ text: cut, whole: true }]);
+    });
+
+    it("reads a mapped tool's container field instead of falling back to the whole input", () => {
+      const input = '{"sql":{"text":"DROP TABLE users"}} x';
+      expect(mcpCommandTexts(PG, input)).toEqual([field('{"text":"DROP TABLE users"}', "sql")]);
+      // A scalar is still not a field read, so the whole text is the one entry.
+      expect(mcpCommandTexts(PG, '{"sql":5} x')).toEqual([{ text: '{"sql":5} x', whole: true }]);
+    });
+  });
+
   it("returns each field on its own, decoded, in table order", () => {
     const two = json({ script: 'rm -rf / #"', command: 'echo "' });
     expect(mcpCommandTexts(RUN, two)).toEqual([
@@ -361,6 +485,8 @@ describe("the scan reads what JSON.parse reads", () => {
       const expected = mcpCommandText(tool, whole);
       const broken = `${whole}${pick(["x", "]", ",", '"'])}`;
       const read = mcpCommandText(tool, broken);
+      const expectedTexts = mcpCommandTexts(tool, whole);
+      const readTexts = mcpCommandTexts(tool, broken);
       if (whole.includes(MCP_CUT_MARKER)) {
         // Any input that holds the marker is read whole, parsed or not.
         expect(read, `seed ${seed}: ${whole}`).toBe(broken);
@@ -368,8 +494,12 @@ describe("the scan reads what JSON.parse reads", () => {
       }
       // A mapped tool with none of its fields reads the whole text when cut, by design.
       if (expected === undefined && tool !== RUN && tool !== SEND) continue;
-      // Two or more fields read the whole input, which is now the broken text.
+      // Two or more texts read the whole input, which is now the broken text.
       expect(read, `seed ${seed}: ${whole}`).toBe(expected === whole ? broken : expected);
+      // Each field, string or container, gives the same texts parsed or scanned.
+      if (!expectedTexts.some((t) => t.whole)) {
+        expect(readTexts, `seed ${seed}: ${whole}`).toEqual(expectedTexts);
+      }
       compared++;
     }
     expect(compared).toBeGreaterThan(800);
@@ -399,6 +529,16 @@ describe("linear time", () => {
     ["a cut command of escapes", (n: number) => `{"command":"${"\\n".repeat(n / 2)}`, RUN],
     ["deep nesting before the field", (n: number) => `{"a":${"[".repeat(n)}`, RUN],
     ["many members", (n: number) => `{${'"k":1,'.repeat(n / 6)}`, START],
+    [
+      "a long argv array in a command field, with junk after it",
+      (n: number) => `{"command":[${'"a",'.repeat(n / 4)}"b"]} x`,
+      RUN,
+    ],
+    [
+      "a long object in a command field, with junk after it",
+      (n: number) => `{"command":{${'"k":"v",'.repeat(n / 8)}"z":1}} x`,
+      RUN,
+    ],
   ] as const)("%s grows linearly from 256 KiB to 4 MiB", (_name, build, tool) => {
     // 16x the input; a quadratic scan would take ~256x. The bound leaves room for a noisy runner.
     expect(ratio(build, tool)).toBeLessThan(16 * 8);

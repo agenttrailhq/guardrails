@@ -171,6 +171,17 @@ export const ddRmRfAbsolute: Rule = {
       // The same command under the other generic argument names, on an unmapped tool.
       mcp({ cmd: "rm -rf /" }),
       mcp({ script: "rm -rf /" }),
+      // An executing field that holds an argv array is read joined; one that holds an object is
+      // read as its JSON, so a command nested in it is still seen.
+      mcp({ cmd: ["sh", "-c", "rm -rf /"] }),
+      mcp({ command: ["rm", "-rf", "/srv/data"] }, "mcp__dc__start_process"),
+      mcp({ command: { line: "rm -rf /" } }),
+      mcp({ cmd: ["sh", "-c", { run: "rm -rf /" }] }),
+      // A string field beside an array field does not hide it.
+      mcp({ cmd: ["rm", "-rf", "/"], script: "ls" }),
+      // The same through the scan, when junk after the object stops it parsing.
+      { tool: "mcp__srv__run", command: '{"cmd":["sh","-c","rm -rf /"]} x' },
+      { tool: "mcp__srv__run", command: '{"command":{"line":"rm -rf /"}} x' },
       // A mapped tool: `MCP_COMMAND_FIELDS` names the field that runs it.
       mcp({ command: "rm -rf /", timeout_ms: 5000 }, "mcp__desktop-commander__start_process"),
       mcp({ command: "rm -r -f /srv/data" }),
@@ -233,6 +244,10 @@ export const ddRmRfAbsolute: Rule = {
       bash("rm -rf build && ls /"),
       bash("docker run --rm -v /srv:/data img cp -r /a /b"),
       mcp({ command: "rm -rf ./node_modules" }),
+      // A structured argument that is not an executing field is not read, whatever it holds.
+      mcp({ blocks: [{ type: "section", text: "never run rm -rf /" }] }, "mcp__chat__send_message"),
+      // An argv array whose every target is inside temp, as its string form is.
+      mcp({ cmd: ["rm", "-rf", "/tmp/review"] }),
       // One rm whose every target is strictly inside the system temp folder.
       // The same in an MCP command field, which is read as a shell command.
       mcp({ command: "rm -rf /tmp/review" }),
