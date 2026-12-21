@@ -10,6 +10,16 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.24](https://github.com/agenttrailhq/guardrails/compare/v0.2.23...v0.2.24) (2026-12-21)
+
+### Bug Fixes
+
+* read each run of an MCP command object's members on its own ([034389b](https://github.com/agenttrailhq/guardrails/commit/034389b7c1af2fd0b4396238c59bbb1038a1634a))
+* read MCP command fields that hold an array or an object ([ac1246a](https://github.com/agenttrailhq/guardrails/commit/ac1246abe0e73be88b6ea45e47eba2fec6819577))
+* read member lines of argv-shaped objects at any depth ([24ca8f9](https://github.com/agenttrailhq/guardrails/commit/24ca8f9b43ab1de23aee75029d10b4b7fdcf9d78))
+* read the strings an MCP command field's array or object holds ([8e90297](https://github.com/agenttrailhq/guardrails/commit/8e902977a3c5d1fb03e322243babcf8a4fa127f5))
+* shell-quote the strings an MCP command field holds ([24d739b](https://github.com/agenttrailhq/guardrails/commit/24d739b2f8c891be6e051379ad142f9654d67ba6))
+
 ## [0.2.23](https://github.com/agenttrailhq/guardrails/compare/v0.2.22...v0.2.23) (2026-12-21)
 
 ### Bug Fixes
