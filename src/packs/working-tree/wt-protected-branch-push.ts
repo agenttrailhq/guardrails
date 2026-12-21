@@ -6,7 +6,7 @@ import type { MatchCondition, Rule } from "../../schema.js";
 const r = String.raw;
 
 /** The protected branch names, one per pattern so each pattern stays inside the length limit. */
-const BRANCHES = [r`main`, r`master`, r`trunk`, r`prod`, r`production`, r`release/[\w./-]{1,99}`];
+const BRANCHES = [r`main`, r`master`, r`trunk`, r`prod`, r`production`, r`release/[\w./-]+`];
 
 /** The name ends: no more of a ref follows, and no `:` (which would make it the source side). */
 const END = r`(?![\w./:@~^+-])`;
@@ -30,19 +30,22 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const SP = shell ? r`\s` : r`(?:\s|\\[nrt])`;
   /** One character of the command: not a separator; a backslash with the character it escapes. */
   const CH = shell ? r`(?:[^|;&\n\\]|\\[\s\S])` : r`(?:[^|;&\n\\]|\\\\\\n|\\[^nr])`;
-  /** The same, after the remote: a ` #` comment, and in JSON a `"` that ends the string value, end it. */
-  const CHC = shell
-    ? r`(?:[^|;&\n\\#]|\\[\s\S]|\S#)`
-    : r`(?:[^|;&\n\\"#]|\\\\\\n|\\[^nr]|"(?![,}\]])|\S#)`;
-  /** The `git` word, and the character that must follow it. */
-  const GIT_WORD = shell ? r`\bgit(?:\.exe)?` : r`(?:\b|\\[nrt])git`;
-  const AFTER_GIT = r`[\s\\"']`;
-  const GIT = `${GIT_WORD}(?=${AFTER_GIT})`;
   /**
-   * Not where a `git` command could start: the same places {@link GIT} matches, so a `git` that is part
-   * of a path (`~/git/app`) is not one. Every scan stops there, so two scans never cover the same text.
+   * The same, after the remote: a ` #` comment, and in JSON a `"` that ends the string value, end it.
+   * (`[^]` is any character, a newline included.)
    */
-  const NOT_GIT = `(?!${GIT_WORD}${AFTER_GIT})`;
+  const CHC = shell
+    ? r`(?:[^|;&\n\\#]|\\[^]|\S#)`
+    : r`(?:[^|;&\n\\"#]|\\\\\\n|\\[^nr]|"(?![,}\]])|\S#)`;
+  /** The `git` word; a blank, a backslash or a quote must follow it. */
+  const GIT_WORD = shell ? r`\bgit(?:\.exe)?` : r`(?:\b|\\[nrt])git`;
+  const AFTER_GIT = r`\s\\"'`;
+  /**
+   * Not where a `git` command could start: the same places a command's `git` matches, so a `git` that
+   * is part of a path (`~/git/app`) is not one. Every scan stops there, so two scans never cover the
+   * same text.
+   */
+  const NOT_GIT = `(?!${GIT_WORD}[${AFTER_GIT}])`;
   /**
    * A cheaper stop for the same purpose: any `git` word (in JSON also one right after a serialized
    * tab). It stops at more places than {@link NOT_GIT}, so it is used where a `git` in a path does
@@ -51,16 +54,17 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const NOT_GIT_WORD = shell ? r`(?!\bgit\b)` : r`(?!(?<=\\t)git|\bgit\b)`;
   /** From `git` to `push`: global flags and their values, quoted or not, continuations included. */
   // `git stash push` is a different command.
-  const HEAD = `${GIT}(?!\\s+stash\\b)(?:${shell ? NOT_GIT : NOT_GIT_WORD}(?!${SP}push\\b)${CH})*?${SP}push\\b`;
+  const HEAD = `${GIT_WORD}(?![^${AFTER_GIT}]|\\s+stash\\b)(?:${shell ? NOT_GIT : NOT_GIT_WORD}(?!${SP}push\\b)${CH})*?${SP}push\\b`;
   /**
    * Flags, then the first other word after `push`: the remote, never a destination. The word runs to
-   * the next blank or separator, quotes included, or to the first backslash or comma after its first
-   * character: a backslash-newline continuation ends the word, and a brace list's first item
-   * (`{origin,main}`) is the remote. The lookahead holds it to that whole length, so a destination is
-   * never read from inside it (`o:main` is one word), and a match that fails does not retry at every
-   * shorter length.
+   * the next blank or separator, quotes, backslashes, commas and colons included (`C:\r\a.git`,
+   * `../a,b.git`, `o:main`), and ends at a blank or before a backslash-blank pair, so a continuation
+   * right after it ends it. A word that starts a brace list (`{origin,main}`, after any quotes) ends instead at its first
+   * comma: that first item is the remote, and the scan reads the items after it. Each lookahead holds
+   * the word to that one length, so a destination is never read from inside it and a match that fails
+   * does not retry at every shorter length; if the brace reading fails, the whole word is tried.
    */
-  const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+[^\\s;&|-][^\\s;&|\\\\,]*(?![^\\s;&|\\\\,])`;
+  const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+(?:["'$]*\\{[^\\s,;&|]*(?=,)|(?!-)[^\\s;&|]+(?=\\\\?\\s))`;
   /** The rest of the command. */
   const SEG = `(?:${NOT_GIT_WORD}${CHC})*?`;
   /** The character before a destination: a blank, a JSON `\t`, `:`, or a brace list's `{` or `,`. */
@@ -71,10 +75,10 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const dest = (name: string, prefix = refs(name)) => `${PRE}${Q}${prefix}${name}${Q}${END}`;
   // On MCP the remote is not skipped, to fit the length limit.
   const push = shell ? `${HEAD}${REMOTE}${SEG}` : `${HEAD}${SEG}`;
-  // On a shell a `release/` name takes two patterns, without and with `refs/`, to fit the length limit.
+  // On a shell the two longest names take a pattern per prefix, to fit the length limit.
   const out = BRANCHES.flatMap((name) =>
-    shell && name.startsWith("release")
-      ? [`${push}${dest(name, "(?:heads/)?")}`, `${push}${dest(name, "refs/(?:heads/)?")}`]
+    shell && (name === "production" || name.startsWith("release"))
+      ? ["(?:heads/)?", "refs/heads/", "refs/"].map((prefix) => `${push}${dest(name, prefix)}`)
       : [`${push}${dest(name)}`],
   );
   // A lone `:` pushes every branch that exists on both sides; a wildcard refspec.
@@ -202,6 +206,23 @@ export const wtProtectedBranchPush: Rule = {
       bash("git push origin heads/release/1.2"),
       bash("git push origin HEAD:refs/heads/release/1.2"),
       bash("git push origin HEAD:refs/release/1.2"),
+      // A remote word that holds a comma, a backslash or a `git` part is read whole.
+      bash("git push ../a,b.git main"),
+      bash("git push ./a,b.git main"),
+      bash("git push https://h/a,b.git main"),
+      bash("git push /tmp/a,b/r.git main"),
+      bash("git push git@h:o/r,x.git main"),
+      bash("git push /tmp/a,git/r main"),
+      bash("git push //h/a,b/git main"),
+      bash("git push o,x.git main"),
+      bash("git push o\\.git main"),
+      bash('git push ""{origin,main}'),
+      bash("git push ''{origin,main}"),
+      bash("git push {origin,x.git} main"),
+      pwsh("git push C:\\repo\\app.git main"),
+      pwsh("git push C:\\repo\\app.git HEAD:main"),
+      pwsh("git push D:\\work\\x.git release/1.2"),
+      pwsh("git push \\\\fs\\share\\app.git main"),
       // Deleting a protected branch on the remote.
       bash("git push origin :main"),
       bash("git push origin --delete main"),
