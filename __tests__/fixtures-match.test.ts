@@ -210,3 +210,83 @@ describe("every guardrail's MCP allow fixtures, with the command held in an arra
     expect(variants.length).toBeGreaterThan(200);
   });
 });
+
+/**
+ * Each simple shell block fixture (no quote, variable, glob or other shell syntax), split into
+ * words and handed to an MCP tool as an argv, as a program and its args, and as a program and
+ * its args beside members that would quote it as a mention in one joined line: a carrier
+ * (`echo`, `grep`, `git commit -m`) and a lone `"` before, and a lone `"` after. Every guardrail
+ * must still block each one.
+ */
+function splitVariants(fixture: Fixture): { name: string; command: string }[] {
+  if (!("command" in fixture) || !/^(?:Bash|PowerShell)$/.test(fixture.tool)) return [];
+  if (/["'`\\$;&|<>(){}\n*?#~]/.test(fixture.command)) return [];
+  const [program, ...args] = fixture.command.trim().split(/\s+/);
+  if (program === undefined || args.length === 0) return [];
+  const variants = [
+    { name: "argv", input: { cmd: [program, ...args] } },
+    { name: "program and args", input: { command: { program, args } } },
+  ].flatMap(({ name, input }) => [
+    { name, command: JSON.stringify(input) },
+    { name: `${name}, scanned`, command: `${JSON.stringify(input)} x` },
+  ]);
+  for (const carrier of [["echo"], ["grep"], ["git", "commit", "-m"]]) {
+    const members = Object.fromEntries(carrier.map((word, i) => [`c${i}`, word]));
+    const input = { command: { ...members, q1: '"', program, args, q2: '"' } };
+    variants.push({
+      name: `beside ${carrier.join(" ")} and quotes`,
+      command: JSON.stringify(input),
+    });
+  }
+  return variants;
+}
+
+describe("every guardrail's shell block fixtures, split into an MCP argv or object", () => {
+  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+    const missed = rule.fixtures.block
+      .filter((fixture) => ruleMatches(rule, fixture))
+      .flatMap((fixture) =>
+        splitVariants(fixture)
+          .filter(({ command }) => !ruleMatches(rule, { tool: "mcp__srv__run", command }))
+          .map(({ name, command }) => `${name}: ${command}`),
+      );
+    expect(missed).toEqual([]);
+  });
+
+  it("covers the shell block fixtures", () => {
+    const variants = RULES.flatMap((rule) => rule.fixtures.block.flatMap(splitVariants));
+    expect(variants.length).toBeGreaterThan(3000);
+  });
+});
+
+/**
+ * Each MCP block fixture's string command field held in an object after 40 strings that need
+ * quoting, so the field gives more than MCP_MAX_FIELD_TEXTS texts. Every guardrail must still
+ * block each one.
+ */
+describe("every guardrail's MCP block fixtures, past the per-field cap", () => {
+  const pad = Array.from({ length: 40 }, (_, i) => `p ${i}`);
+  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+    const missed = rule.fixtures.block.flatMap((fixture) => {
+      if (!("command" in fixture) || !isMcp(toCall(fixture))) return [];
+      if (fixture.command.includes(MCP_CUT_MARKER)) return [];
+      let input: unknown;
+      try {
+        input = JSON.parse(fixture.command);
+      } catch {
+        return [];
+      }
+      if (input === null || typeof input !== "object" || Array.isArray(input)) return [];
+      const record = input as Record<string, unknown>;
+      return Object.keys(record)
+        .filter((key) => COMMAND_FIELD_NAMES.has(key) && typeof record[key] === "string")
+        .flatMap((key) => {
+          const moved = JSON.stringify({ ...record, [key]: { pad, line: record[key] } });
+          return [moved, `${moved} x`]
+            .filter((command) => !ruleMatches(rule, { tool: fixture.tool, command }))
+            .map((command) => `${key}: ${command}`);
+        });
+    });
+    expect(missed).toEqual([]);
+  });
+});

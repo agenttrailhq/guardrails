@@ -277,6 +277,9 @@ export const rceDecodeToShell: Rule = {
       ),
       bash("certutil -decode a.b64 a.bat & a.bat"),
       mcp({ command: "echo x | base64 -d | sh" }),
+      // An argv held in an array or object: a dash outside ASCII is left bare in the join.
+      mcp({ cmd: ["pwsh", "–EncodedCommand", "ZQBjAGgAbwA="] }),
+      mcp({ command: { program: "pwsh", args: ["–EncodedCommand", "ZQBjAGgAbwA="] } }),
     ],
     allow: [
       ...mentions("echo x | base64 -d | sh"),

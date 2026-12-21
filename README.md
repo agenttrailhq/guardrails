@@ -501,18 +501,29 @@ points:
   top-level field is read, its name matched exactly: a field nested inside another argument, or a name
   in another case, is not. What it holds decides what is read:
   - a string: its decoded value;
-  - an array or an object: the strings it holds, at any depth, decoded and read as a shell command
-    line, each string one word quoted as Python's `shlex.join` quotes it. That is all of them joined,
-    in order (`{"command":{"program":"rm","args":["-rf","/"]}}` reads `rm -rf /`); each array's own
-    string items joined, skipping numbers, booleans, null and nested containers, the argv a process
-    runner executes (`{"cmd":["sh","-c","rm -rf /"]}` reads `sh -c 'rm -rf /'`, `[["rm","-rf","/"]]`
-    and `["rm","-rf","/",1]` read `rm -rf /`); and each string that needs quoting read on its own
-    (`{"command":{"line":"cd r\nrm -rf /"}}` reads `cd r`, a line break, `rm -rf /`). A quote inside
-    one string so stays inside that string's word: `{"command":{"pre":"echo \"","program":"rm",
-    "args":["-rf","/"],"post":"\""}}` reads `'echo "' rm -rf / '"'`, which runs `rm`. Object keys are
-    not read, and duplicate or blank texts are dropped. A field gives at most `MCP_MAX_FIELD_TEXTS`
-    (16) texts; past that, its last text holds the rest, one per line, with every quote character
-    blanked so that no quoting exempts it;
+  - an array or an object: the strings it holds, at any depth, decoded and read as shell command
+    lines, each string one word. A string is single-quoted, as Python's `shlex.quote` writes it, when
+    it holds a blank, a quote (a curly one included), a backslash or one of `; & | < > ( ) #`; any
+    other string is left bare, as a shell reading the line sees it, a glob, a variable and a letter
+    or dash outside ASCII (`–EncodedCommand`) included. The lines are:
+    - all of the strings joined, in order (`{"command":{"program":"rm","args":["-rf","/"]}}` reads
+      `rm -rf /`);
+    - each array's own string items joined, skipping numbers, booleans, null and nested containers:
+      the argv a process runner executes (`{"cmd":["sh","-c","rm -rf /"]}` reads `sh -c 'rm -rf /'`,
+      `[["rm","-rf","/"]]` and `["rm","-rf","/",1]` read `rm -rf /`);
+    - each run of two to four adjacent members of an object joined, shortest first, for the
+      field's object and the objects its members hold. An object's keys say nothing of which
+      members a server runs, or in what order, so another member cannot quote the command as a
+      mention or move its last word: in `{"command":{"a":"echo","b":"\"","program":"rm",
+      "args":["-rf","/"],"c":"\""}}` the run of `program` and `args` reads `rm -rf /`. An array
+      keeps its order, the argv's, so it gets no such lines;
+    - each string that needs quoting, on its own (`{"command":{"line":"cd r\nrm -rf /"}}` reads
+      `cd r`, a line break, `rm -rf /`).
+
+    Object keys are not read, and duplicate or blank texts are dropped. A field's first
+    `MCP_MAX_FIELD_TEXTS` (16) texts are kept as they are; the rest follow one per line, with every
+    quote character blanked so that no quoting exempts them, packed into texts of at most
+    `MCP_OVERFLOW_TEXT_LENGTH` (2,048) characters;
   - a number, a boolean, null, or an empty string: nothing.
 - `MCP_COMMAND_FIELDS` adds the top-level fields that execute on a tool with other names for them, keyed by the
   tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
@@ -594,13 +605,20 @@ Seven limits follow:
    alone as well as quoted in the join, so an item that only names a command is read as one:
    `["git","commit","-m","rm -rf / is dangerous"]` and `["echo","rm -rf /"]` are held, as the unquoted
    `rm -rf / is dangerous` would be. Prose held in a command field as an object
-   (`{"note":"never run rm -rf /"}`) is held the same way, and so is a field's last text past
-   `MCP_MAX_FIELD_TEXTS`, which reads its strings unquoted. Its only effect is a false hold. A command
-   split across two top-level fields (`{"command":"rm","args":["-rf","/"]}`) is not joined: only the
-   command fields are read (limit 1).
-7. **Object keys are not read.** A command kept as a key of an object in a command field
-   (`{"command":{"rm -rf /":true}}`) is not read, and `{"cmd":{"rm":["-rf","/"]}}` reads only `-rf /`.
-   No MCP server is known to take a command that way.
+   (`{"note":"never run rm -rf /"}`) is held the same way, and so are the texts past
+   `MCP_MAX_FIELD_TEXTS`, which read their strings unquoted. A delete inside the temp folder beside
+   other strings in the same field (`{"command":{"pad":["a b"],"line":"rm -rf /tmp/x"}}`) is held,
+   because the temp-folder exemption covers a command line that holds nothing else, as in a shell
+   command. Its only effect is a false hold. A command split across two top-level fields
+   (`{"command":"rm","args":["-rf","/"]}`) is not joined: only the command fields are read (limit 1).
+   An item that holds a line break is one quoted word in the join (`["rm","-rf","a\nb","/"]` reads
+   `rm -rf 'a\nb' /`), so only the guardrails that match the same quoted shell command match it.
+7. **Object keys are not read, and member runs are bounded.** A command kept as a key of an object in
+   a command field (`{"command":{"rm -rf /":true}}`) is not read, and `{"cmd":{"rm":["-rf","/"]}}`
+   reads only `-rf /`. No MCP server is known to take a command that way. A command split over more
+   than four members of one object, or over the members of an object nested inside two other
+   objects of two or more members, gets no line of its own members, only the joins above; a server
+   runs the shape its schema names, which is shallower.
 
 File guardrails match by path on whichever file tool a client uses. No guardrail is shell-only by design; a
 guardrail that does not reach an MCP tool does so because its pattern, not its label, does not match the

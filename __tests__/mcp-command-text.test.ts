@@ -12,6 +12,7 @@ import {
   MCP_COMMAND_FIELDS,
   MCP_CUT_MARKER,
   MCP_MAX_FIELD_TEXTS,
+  MCP_OVERFLOW_TEXT_LENGTH,
   mcpCommandText,
   mcpCommandTexts,
 } from "../src/mcp.js";
@@ -288,13 +289,53 @@ describe("mcpCommandTexts", () => {
         ],
       },
       {
-        name: "a quote in a sibling string stays inside its own quoted word",
+        name: "an object's members: each run of adjacent ones joined, shortest first",
         input: { command: { pre: 'echo "', program: "rm", args: ["-rf", "/"], post: '"' } },
         texts: [
           [`'echo "' rm -rf / '"'`, "command"],
           ["-rf /", "command"],
+          [`'echo "' rm`, "command"],
+          ["rm -rf /", "command"],
+          [`-rf / '"'`, "command"],
+          [`'echo "' rm -rf /`, "command"],
+          [`rm -rf / '"'`, "command"],
           ['echo "', "command"],
           ['"', "command"],
+        ],
+      },
+      {
+        name: "a lone quote member cannot quote the members after it",
+        input: { command: { a: "echo", b: '"', program: "rm", args: ["-rf", "/"] } },
+        texts: [
+          [`echo '"' rm -rf /`, "command"],
+          ["-rf /", "command"],
+          [`echo '"'`, "command"],
+          [`'"' rm`, "command"],
+          ["rm -rf /", "command"],
+          [`echo '"' rm`, "command"],
+          [`'"' rm -rf /`, "command"],
+          ['"', "command"],
+        ],
+      },
+      {
+        name: "a letter or dash outside ASCII, a glob and a variable are left bare",
+        input: { cmd: ["pwsh", "\u2013EncodedCommand", "ZQBjAGgAbwA=", "/tmp/.[.]", "$HOME", "!"] },
+        texts: [["pwsh \u2013EncodedCommand ZQBjAGgAbwA= /tmp/.[.] $HOME !", "cmd"]],
+      },
+      {
+        name: "a curly quote is quoted, as PowerShell reads it as a quote",
+        input: { cmd: ["echo", "\u201c", "x"] },
+        texts: [
+          ["echo '\u201c' x", "cmd"],
+          ["\u201c", "cmd"],
+        ],
+      },
+      {
+        name: "an object nested past the member depth gives no member lines",
+        input: { command: { a: "x", b: { c: "y", d: { e: "rm", f: "-rf", g: "/" } } } },
+        texts: [
+          ["x y rm -rf /", "command"],
+          ["y rm -rf /", "command"],
         ],
       },
       {
@@ -435,7 +476,7 @@ describe("mcpCommandTexts", () => {
       expect(mcpCommandTexts(SEND, message)).toEqual([]);
     });
 
-    it(`caps each field at ${MCP_MAX_FIELD_TEXTS} texts, the last holding the rest`, () => {
+    it(`keeps ${MCP_MAX_FIELD_TEXTS} texts per field as built, then packs the rest`, () => {
       // Each string here needs quoting, so n strings give n + 1 texts: the join, then each.
       const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i} "x"`);
       const most = mcpCommandTexts(RUN, json({ cmd: words(MCP_MAX_FIELD_TEXTS - 1) }));
@@ -455,6 +496,19 @@ describe("mcpCommandTexts", () => {
       // Another field's texts are its own.
       expect(texts[MCP_MAX_FIELD_TEXTS]).toEqual(field("ls", "script"));
       expect(mcpCommandTexts(RUN, `${over} x`)).toEqual(texts);
+    });
+
+    it("packs the rest past the cap into texts of bounded length", () => {
+      const members = Object.fromEntries(
+        Array.from({ length: 300 }, (_, i) => [`k${i}`, `rm x${i}`]),
+      );
+      const texts = mcpCommandTexts(RUN, json({ command: members }));
+      const rest = texts.slice(MCP_MAX_FIELD_TEXTS - 1);
+      expect(rest.length).toBeGreaterThan(1);
+      for (const { text } of rest)
+        expect(text.length).toBeLessThanOrEqual(MCP_OVERFLOW_TEXT_LENGTH);
+      // No string goes unread: the last member's run with the one before it is in the rest.
+      expect(rest.some(({ text }) => text.split("\n").includes("rm x298 rm x299"))).toBe(true);
     });
 
     it("keeps a command held past the cap", () => {

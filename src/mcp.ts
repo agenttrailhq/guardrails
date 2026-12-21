@@ -140,15 +140,17 @@ export interface McpCommandText {
  * Each executing field gives, by the type of its value (see {@link fieldTexts}):
  *
  * - a non-empty string: its decoded value;
- * - an array or an object: the strings it holds at any depth, decoded, as shell command lines:
- *   all of them joined (`{"program":"rm","args":["-rf","/"]}` → `rm -rf /`), each array's own
- *   string items joined (`[["rm","-rf","/"]]` and `["rm","-rf","/",1]` → `rm -rf /`), each string
- *   joined in as one quoted shell word as `shlex.join` writes it; and each string that needs
- *   quoting read on its own (`{"line":"cd r\nrm -rf /"}` → `cd r` + line break + `rm -rf /`);
+ * - an array or an object: the strings it holds at any depth, decoded, as shell command lines,
+ *   each string one shell word (single-quoted when it needs quotes): all of them joined
+ *   (`{"program":"rm","args":["-rf","/"]}` → `rm -rf /`); each array's own string items joined
+ *   (`[["rm","-rf","/"]]` and `["rm","-rf","/",1]` → `rm -rf /`); each run of adjacent members
+ *   of an object joined, so other members cannot quote or follow the command; and each string
+ *   that needs quoting read on its own (`{"line":"cd r\nrm -rf /"}` → `cd r` + line break +
+ *   `rm -rf /`);
  * - a number, a boolean, null, or an empty string: nothing.
  *
- * Object keys are not read. A field gives at most {@link MCP_MAX_FIELD_TEXTS} texts; past that its
- * last text holds the rest. Every text is an entry with `whole: false` and that `field`, and one
+ * Object keys are not read. Past {@link MCP_MAX_FIELD_TEXTS} texts, a field's other texts are
+ * packed into texts of at most {@link MCP_OVERFLOW_TEXT_LENGTH} characters. Every text is an entry with `whole: false` and that `field`, and one
  * field's texts never replace another's. A field that is not executing is never read, whatever it
  * holds, so a message tool's structured argument (`{"blocks":[…]}`) gives no text.
  *
@@ -202,25 +204,60 @@ export function mcpCommandTexts(tool: string, serialized: string): readonly McpC
 }
 
 /**
- * The most texts one executing field gives. Past it, the field's last text holds the rest of its
- * texts, one per line, with their quote characters blanked (see {@link fieldTexts}), so an engine
- * evaluates each guardrail a bounded number of times per field and no string goes unread.
+ * The most texts one executing field gives as they are built. Past it, the rest of its texts are
+ * packed one per line, with their quote characters blanked, into texts of at most
+ * {@link MCP_OVERFLOW_TEXT_LENGTH} characters (see {@link fieldTexts}), so no string goes unread
+ * and the work an engine does stays linear in the input's length.
  */
 export const MCP_MAX_FIELD_TEXTS = 16;
 
-/** A word the shell reads as it is, needing no quotes: the characters Python's `shlex.quote` leaves bare. */
-const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+/**
+ * The longest text the rest of a field's texts are packed into past {@link MCP_MAX_FIELD_TEXTS},
+ * unless one of them is longer alone. A guardrail's pattern can cost more than linear time in
+ * the length of one text, so the rest is split instead of held in one text many times the
+ * input's length.
+ */
+export const MCP_OVERFLOW_TEXT_LENGTH = 2048;
 
-/** `word` as one shell word: as it is when {@link SHELL_SAFE}, else in single quotes, as `shlex.quote`. */
+/**
+ * A character that makes a word need quotes to stay one word with its plain meaning: a blank
+ * (U+0085 included), a quote (a curly one included, which PowerShell reads as a quote), a
+ * backslash, or one of `; & | < > ( ) #`. Any other word is left
+ * bare, as a shell reading the joined line sees it: a glob, a variable, `!`, and a letter or
+ * dash outside ASCII (`–EncodedCommand`) included, so a guardrail that matches one of those
+ * still does.
+ */
+const NEEDS_QUOTES = /[\s\u0085"'`\u2018-\u201f\\;&|<>()#]/;
+
+/** `word` as one shell word: bare unless it {@link NEEDS_QUOTES}, else in single quotes, as `shlex.quote` writes them. */
 function shellQuote(word: string): string {
-  return SHELL_SAFE.test(word) ? word : `'${word.replace(/'/g, `'"'"'`)}'`;
+  return NEEDS_QUOTES.test(word) ? `'${word.replace(/'/g, `'"'"'`)}'` : word;
 }
 
-/** `words` as one shell command line, each quoted as {@link shellQuote} does, as `shlex.join`. */
+/** `words` as one shell command line, each quoted as {@link shellQuote} does. */
 const shellJoin = (words: readonly string[]): string => words.map(shellQuote).join(" ");
 
 /** A quote character, blanked in the overflow text so that no string in it can open a quote. */
-const QUOTE_CHARS = /["'`]/g;
+const QUOTE_CHARS = /["'`\u2018-\u201f]/g;
+
+/**
+ * The most adjacent members of an object joined into one text: a program, its subcommand, its
+ * flags and a target (`{"program":"git","sub":"push","flags":["--force"],"ref":"main"}`).
+ */
+const MEMBER_WINDOW = 4;
+
+/**
+ * How deep in a field an object still gives its member lines, counting only objects with two or
+ * more members: the field's object and the objects its members hold. A server runs the shape its
+ * own schema names, which is that shallow; the bound keeps each string in a bounded number of
+ * texts however deep the value nests.
+ */
+const MEMBER_DEPTH = 2;
+
+/** In the walk below, where one of an object's members starts, or where the object ends. */
+class Mark {
+  constructor(readonly bounds: number[]) {}
+}
 
 /**
  * The texts one executing field's value gives, as {@link mcpCommandTexts} lists them.
@@ -229,25 +266,35 @@ const QUOTE_CHARS = /["'`]/g;
  * explicit stack, so nesting of any depth is read without recursion. Its non-blank strings, in
  * document order (object keys are not read), give, without duplicates:
  *
- * 1. all of them as one command line, each a quoted shell word as `shlex.join` writes it (one
+ * 1. all of them as one command line, each one shell word as {@link shellQuote} writes it (one
  *    string alone is that string, unquoted), so `{"program":"rm","args":["-rf","/"]}` reads
  *    `rm -rf /`;
  * 2. each array's own strings, two or more, as one command line the same way, skipping numbers,
  *    booleans, null and nested containers: the argv a process runner executes;
- * 3. each string the shell would quote (it holds a blank, a quote or another special character)
+ * 3. for each object of two or more members, within {@link MEMBER_DEPTH}, each run of two to
+ *    {@link MEMBER_WINDOW} adjacent members as one command line the same way, shortest first. An
+ *    object's keys say nothing of which members a server runs, or in what order, so a member
+ *    before or after the ones that make the command (`{"a":"echo","b":"\"","program":"rm",
+ *    "args":["-rf","/"],"c":"\""}`) must not make it read as text another member prints, or move
+ *    its last word: the run of `program` and `args` is `rm -rf /`. An array keeps its order,
+ *    which is the argv's, so it needs no such lines;
+ * 4. each string the shell would quote (it holds a blank, a quote or another special character)
  *    on its own, as a command: `"cd r\nrm -rf /"`. A string that needs no quotes appears as it is
- *    in the first text and is not read again alone.
+ *    in the joins and is not read again alone.
  *
  * Quoting each string keeps one string from changing how another is read: a `"` item is the word
- * `'"'` and cannot open a quoted mention around its neighbors, and an item that names a command
- * (`["echo","rm -rf /"]`) stays one quoted word, as the runner passes it.
+ * `'"'`, and an item that names a command (`["echo","rm -rf /"]`) stays one quoted word, as the
+ * runner passes it.
  *
- * Past {@link MCP_MAX_FIELD_TEXTS}, the first texts are kept and the last one holds every other
- * text's strings, each text on its own line with its quote characters blanked. Without quotes no
- * exemption for a quoted mention applies to it, so it can only hold more, never less.
+ * Past {@link MCP_MAX_FIELD_TEXTS}, the first texts are kept and every other text's strings
+ * follow, each text on its own line with its quote characters blanked, packed into texts of at
+ * most {@link MCP_OVERFLOW_TEXT_LENGTH} characters. Without quotes no exemption for a quoted
+ * mention applies to them, so they can only hold more, never less.
  *
- * Linear in the value's size: each string lands in at most four texts. Both the parsed and the
- * scanned input hand it a value from `JSON.parse`, so they give the same texts.
+ * Linear in the value's size: each string lands in at most 3 texts, plus 9 member lines for
+ * each of the {@link MEMBER_DEPTH} objects that give them, and the texts are built from the
+ * strings of one walk. Both the parsed
+ * and the scanned input hand it a value from `JSON.parse`, so they give the same texts.
  */
 function fieldTexts(value: unknown): string[] {
   if (typeof value === "string") return value === "" ? [] : [value];
@@ -255,39 +302,84 @@ function fieldTexts(value: unknown): string[] {
   const strings: string[] = [];
   // Each text past the first, with the strings it was built from.
   const extras: { text: string; words: readonly string[] }[] = [];
+  // For each object walked: the index in `strings` where each member starts, then where it ends.
+  const objects: number[][] = [];
+  // Each node with the number of objects of two or more members it is nested in.
   const stack: unknown[] = [value];
+  const depths: number[] = [0];
   while (stack.length > 0) {
     const node = stack.pop();
+    const depth = depths.pop() as number;
+    if (node instanceof Mark) {
+      node.bounds.push(strings.length);
+      continue;
+    }
     if (typeof node === "string") {
       if (node.trim() === "") continue;
       strings.push(node);
       continue;
     }
     if (node === null || typeof node !== "object") continue;
-    const children: unknown[] = Array.isArray(node) ? node : Object.values(node);
     if (Array.isArray(node)) {
       const words = node.filter(
         (item): item is string => typeof item === "string" && item.trim() !== "",
       );
       if (words.length > 1) extras.push({ text: shellJoin(words), words });
+      // Reversed, so the stack yields the children in document order.
+      for (let k = node.length - 1; k >= 0; k--) {
+        stack.push(node[k]);
+        depths.push(depth);
+      }
+      continue;
     }
-    // Reversed, so the stack yields the children in document order.
-    for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]);
+    const members = Object.values(node);
+    if (members.length < 2 || depth >= MEMBER_DEPTH) {
+      for (let k = members.length - 1; k >= 0; k--) {
+        stack.push(members[k]);
+        depths.push(members.length < 2 ? depth : depth + 1);
+      }
+      continue;
+    }
+    const bounds: number[] = [];
+    objects.push(bounds);
+    stack.push(new Mark(bounds));
+    depths.push(depth);
+    for (let k = members.length - 1; k >= 0; k--) {
+      stack.push(members[k], new Mark(bounds));
+      depths.push(depth + 1, depth);
+    }
   }
   if (strings.length === 0) return [];
+  // Each run of two to MEMBER_WINDOW adjacent members of an object, shortest first.
+  for (let length = 2; length <= MEMBER_WINDOW; length++) {
+    for (const bounds of objects) {
+      // `bounds` holds each member's start, then the object's end.
+      for (let k = 0; k + length < bounds.length; k++) {
+        const words = strings.slice(bounds[k], bounds[k + length]);
+        if (words.length > 1) extras.push({ text: shellJoin(words), words });
+      }
+    }
+  }
   for (const word of strings) {
-    if (!SHELL_SAFE.test(word)) extras.push({ text: word, words: [word] });
+    if (NEEDS_QUOTES.test(word)) extras.push({ text: word, words: [word] });
   }
   const first = strings.length === 1 ? (strings[0] as string) : shellJoin(strings);
   const seen = new Set([first]);
   const unique = extras.filter(({ text }) => !seen.has(text) && seen.add(text));
   const kept = MCP_MAX_FIELD_TEXTS - 1;
   if (unique.length <= kept) return [first, ...unique.map(({ text }) => text)];
-  const rest = unique
-    .slice(kept - 1)
-    .map(({ words }) => words.join(" ").replace(QUOTE_CHARS, " "))
-    .join("\n");
-  return [first, ...unique.slice(0, kept - 1).map(({ text }) => text), rest];
+  const texts = [first, ...unique.slice(0, kept - 1).map(({ text }) => text)];
+  // The rest, one line each, packed into texts of at most MCP_OVERFLOW_TEXT_LENGTH characters.
+  let rest = "";
+  for (const { words } of unique.slice(kept - 1)) {
+    const line = words.join(" ").replace(QUOTE_CHARS, " ");
+    if (rest !== "" && rest.length + 1 + line.length > MCP_OVERFLOW_TEXT_LENGTH) {
+      texts.push(rest);
+      rest = line;
+    } else rest = rest === "" ? line : `${rest}\n${line}`;
+  }
+  texts.push(rest);
+  return texts;
 }
 
 /**
