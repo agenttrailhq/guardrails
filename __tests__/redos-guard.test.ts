@@ -170,6 +170,9 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     `git push ${"a,git".repeat(1636)}`,
     `git push C:${"\\repo".repeat(1636)}`,
     `git push ${"''".repeat(4000)}{a`,
+    // Many commands whose `git` follows a path or a quote, each of which must stop the scan before it.
+    "/usr/bin/git push x ".repeat(410),
+    '"git" push x '.repeat(630),
     // Temp-folder targets that almost qualify: deep paths, many targets, a bad last character.
     `rm -rf /tmp/${repeat("a", 2000).replaceAll(" ", "/")};`,
     `rm -rf ${repeat("/tmp/a/b", 600)} $X`,
