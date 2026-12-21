@@ -142,6 +142,8 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     // The no-WHERE lookahead runs from each DELETE or UPDATE it finds.
     "dd.sql-schema-drop",
     "dd.sql-unscoped-write",
+    // The remote word after `git push`, which the scan for a destination starts after.
+    "wt.protected-branch-push",
   ];
   const patterns = RULES.filter((rule) => SCANNING_RULES.includes(rule.id)).flatMap((rule) =>
     [...(rule.match.any_of ?? []), ...(rule.match.none_of ?? [])].flatMap(
@@ -159,6 +161,9 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     // A pattern that scans to the end of the input from each `git push` grows with the
     // square of the length. 8192 characters is the longest command the hook passes on.
     "git push x ".repeat(745).slice(0, 8192),
+    // One long word after `git push`: a remote word that can end anywhere gives a pattern that
+    // backtracks into it one split per character, each followed by a scan of the rest.
+    `git push ${"a".repeat(8183)}`,
     // Temp-folder targets that almost qualify: deep paths, many targets, a bad last character.
     `rm -rf /tmp/${repeat("a", 2000).replaceAll(" ", "/")};`,
     `rm -rf ${repeat("/tmp/a/b", 600)} $X`,
