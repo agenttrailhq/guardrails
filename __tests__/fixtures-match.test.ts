@@ -215,7 +215,8 @@ describe("every guardrail's MCP allow fixtures, with the command held in an arra
  * Each simple shell block fixture (no quote, variable, glob or other shell syntax), split into
  * words and handed to an MCP tool as an argv, as a program and its args, and as a program and
  * its args beside members that would quote it as a mention in one joined line: a carrier
- * (`echo`, `grep`, `git commit -m`) and a lone `"` before, and a lone `"` after. Every guardrail
+ * (`echo`, `grep`, `git commit -m`) and a lone `"` before, and a lone `"` after, also inside
+ * one to three wrapper objects of two members. Every guardrail
  * must still block each one.
  */
 function splitVariants(fixture: Fixture): { name: string; command: string }[] {
@@ -232,11 +233,12 @@ function splitVariants(fixture: Fixture): { name: string; command: string }[] {
   ]);
   for (const carrier of [["echo"], ["grep"], ["git", "commit", "-m"]]) {
     const members = Object.fromEntries(carrier.map((word, i) => [`c${i}`, word]));
-    const input = { command: { ...members, q1: '"', program, args, q2: '"' } };
-    variants.push({
-      name: `beside ${carrier.join(" ")} and quotes`,
-      command: JSON.stringify(input),
-    });
+    let value: unknown = { ...members, q1: '"', program, args, q2: '"' };
+    for (let wrappers = 0; wrappers <= 3; wrappers++) {
+      const name = `beside ${carrier.join(" ")} and quotes, in ${wrappers} wrapper objects`;
+      variants.push({ name, command: JSON.stringify({ command: value }) });
+      value = { [`x${wrappers}`]: value, [`z${wrappers}`]: "1" };
+    }
   }
   return variants;
 }

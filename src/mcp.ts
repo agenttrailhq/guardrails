@@ -247,16 +247,60 @@ const QUOTE_CHARS = /["'`\u2018-\u201f]/g;
 const MEMBER_WINDOW = 4;
 
 /**
- * How deep in a field an object still gives its member lines, counting only objects with two or
- * more members: the field's object and the objects its members hold. A server runs the shape its
- * own schema names, which is that shallow; the bound keeps each string in a bounded number of
- * texts however deep the value nests.
+ * The most characters one member gives a member line: past it, its first and last 48. A
+ * program's flags and the root of its target lead its arguments and a file name ends them, so
+ * both ends are kept; the whole member is still read in the field's join and, a string that
+ * needs quotes, on its own. A member sits in up to nine member lines, so the bound keeps them
+ * from repeating a long member nine times: a guardrail's pattern can cost more than linear time
+ * in a text's length.
  */
-const MEMBER_DEPTH = 2;
+const MEMBER_TEXT_LENGTH = 96;
 
 /** In the walk below, where one of an object's members starts, or where the object ends. */
 class Mark {
   constructor(readonly bounds: number[]) {}
+}
+
+/** Whether `value` is no container, or an array that holds none: an argv's item or an argv. */
+function isArgvMember(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return true;
+  return Array.isArray(value) && value.every((item) => item === null || typeof item !== "object");
+}
+
+/**
+ * `words` cut to about {@link MEMBER_TEXT_LENGTH} characters: as they are when they fit, else
+ * the words that make up the first and the last half, a word that straddles a half's end cut
+ * there. The cut is made before quoting, so every piece is still one quoted word.
+ */
+function memberWords(words: readonly string[]): readonly string[] {
+  let length = 0;
+  for (const word of words) length += word.length + 1;
+  if (length <= MEMBER_TEXT_LENGTH) return words;
+  const half = MEMBER_TEXT_LENGTH / 2;
+  const head: string[] = [];
+  let left = half;
+  for (const word of words) {
+    if (left <= 0) break;
+    if (word.length >= left) {
+      head.push(word.slice(0, left));
+      break;
+    }
+    head.push(word);
+    left -= word.length + 1;
+  }
+  const tail: string[] = [];
+  left = half;
+  for (let k = words.length - 1; k >= 0; k--) {
+    const word = words[k] as string;
+    if (left <= 0) break;
+    if (word.length >= left) {
+      tail.push(word.slice(word.length - left));
+      break;
+    }
+    tail.push(word);
+    left -= word.length + 1;
+  }
+  return [...head, ...tail.reverse()].filter((word) => word.trim() !== "");
 }
 
 /**
@@ -271,13 +315,15 @@ class Mark {
  *    `rm -rf /`;
  * 2. each array's own strings, two or more, as one command line the same way, skipping numbers,
  *    booleans, null and nested containers: the argv a process runner executes;
- * 3. for each object of two or more members, within {@link MEMBER_DEPTH}, each run of two to
- *    {@link MEMBER_WINDOW} adjacent members as one command line the same way, shortest first. An
- *    object's keys say nothing of which members a server runs, or in what order, so a member
- *    before or after the ones that make the command (`{"a":"echo","b":"\"","program":"rm",
- *    "args":["-rf","/"],"c":"\""}`) must not make it read as text another member prints, or move
- *    its last word: the run of `program` and `args` is `rm -rf /`. An array keeps its order,
- *    which is the argv's, so it needs no such lines;
+ * 3. member lines: for the field's own object, and for every object at any depth whose members
+ *    are all strings, other scalars or arrays of them (the shape an argv is given in), each run
+ *    of two to {@link MEMBER_WINDOW} adjacent members as one command line the same way, shortest
+ *    first, each member cut to {@link MEMBER_TEXT_LENGTH} characters. An object's keys say
+ *    nothing of which members a server runs, or in what order, so a member before or after the
+ *    ones that make the command (`{"a":"echo","b":"\"","program":"rm","args":["-rf","/"],
+ *    "c":"\""}`) must not make it read as text another member prints, or move its last word: the
+ *    run of `program` and `args` is `rm -rf /`. An array keeps its order, which is the argv's,
+ *    so it needs no such lines;
  * 4. each string the shell would quote (it holds a blank, a quote or another special character)
  *    on its own, as a command: `"cd r\nrm -rf /"`. A string that needs no quotes appears as it is
  *    in the joins and is not read again alone.
@@ -291,10 +337,11 @@ class Mark {
  * most {@link MCP_OVERFLOW_TEXT_LENGTH} characters. Without quotes no exemption for a quoted
  * mention applies to them, so they can only hold more, never less.
  *
- * Linear in the value's size: each string lands in at most 3 texts, plus 9 member lines for
- * each of the {@link MEMBER_DEPTH} objects that give them, and the texts are built from the
- * strings of one walk. Both the parsed
- * and the scanned input hand it a value from `JSON.parse`, so they give the same texts.
+ * Linear in the value's size. A string is in the join, at most one array's join, and on its own;
+ * it belongs to at most two objects that give member lines (the field's own and the argv-shaped
+ * one it sits in), and a member line holds at most {@link MEMBER_WINDOW} members of at most
+ * {@link MEMBER_TEXT_LENGTH} characters each. Both the parsed and the scanned input hand it a
+ * value from `JSON.parse`, so they give the same texts.
  */
 function fieldTexts(value: unknown): string[] {
   if (typeof value === "string") return value === "" ? [] : [value];
@@ -302,14 +349,11 @@ function fieldTexts(value: unknown): string[] {
   const strings: string[] = [];
   // Each text past the first, with the strings it was built from.
   const extras: { text: string; words: readonly string[] }[] = [];
-  // For each object walked: the index in `strings` where each member starts, then where it ends.
+  // For each object that gives member lines: where each member starts in `strings`, then its end.
   const objects: number[][] = [];
-  // Each node with the number of objects of two or more members it is nested in.
   const stack: unknown[] = [value];
-  const depths: number[] = [0];
   while (stack.length > 0) {
     const node = stack.pop();
-    const depth = depths.pop() as number;
     if (node instanceof Mark) {
       node.bounds.push(strings.length);
       continue;
@@ -326,36 +370,28 @@ function fieldTexts(value: unknown): string[] {
       );
       if (words.length > 1) extras.push({ text: shellJoin(words), words });
       // Reversed, so the stack yields the children in document order.
-      for (let k = node.length - 1; k >= 0; k--) {
-        stack.push(node[k]);
-        depths.push(depth);
-      }
+      for (let k = node.length - 1; k >= 0; k--) stack.push(node[k]);
       continue;
     }
     const members = Object.values(node);
-    if (members.length < 2 || depth >= MEMBER_DEPTH) {
-      for (let k = members.length - 1; k >= 0; k--) {
-        stack.push(members[k]);
-        depths.push(members.length < 2 ? depth : depth + 1);
-      }
+    if (members.length < 2 || (node !== value && !members.every(isArgvMember))) {
+      for (let k = members.length - 1; k >= 0; k--) stack.push(members[k]);
       continue;
     }
     const bounds: number[] = [];
     objects.push(bounds);
     stack.push(new Mark(bounds));
-    depths.push(depth);
-    for (let k = members.length - 1; k >= 0; k--) {
-      stack.push(members[k], new Mark(bounds));
-      depths.push(depth + 1, depth);
-    }
+    for (let k = members.length - 1; k >= 0; k--) stack.push(members[k], new Mark(bounds));
   }
   if (strings.length === 0) return [];
-  // Each run of two to MEMBER_WINDOW adjacent members of an object, shortest first.
+  // Each object's members as cut for member lines, then each run of them, shortest first.
+  const cut = objects.map((bounds) =>
+    bounds.slice(0, -1).map((start, k) => memberWords(strings.slice(start, bounds[k + 1]))),
+  );
   for (let length = 2; length <= MEMBER_WINDOW; length++) {
-    for (const bounds of objects) {
-      // `bounds` holds each member's start, then the object's end.
-      for (let k = 0; k + length < bounds.length; k++) {
-        const words = strings.slice(bounds[k], bounds[k + length]);
+    for (const members of cut) {
+      for (let k = 0; k + length <= members.length; k++) {
+        const words = members.slice(k, k + length).flat();
         if (words.length > 1) extras.push({ text: shellJoin(words), words });
       }
     }

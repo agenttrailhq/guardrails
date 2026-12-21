@@ -512,18 +512,25 @@ points:
       the argv a process runner executes (`{"cmd":["sh","-c","rm -rf /"]}` reads `sh -c 'rm -rf /'`,
       `[["rm","-rf","/"]]` and `["rm","-rf","/",1]` read `rm -rf /`);
     - each run of two to four adjacent members of an object joined, shortest first, for the
-      field's object and the objects its members hold. An object's keys say nothing of which
-      members a server runs, or in what order, so another member cannot quote the command as a
-      mention or move its last word: in `{"command":{"a":"echo","b":"\"","program":"rm",
-      "args":["-rf","/"],"c":"\""}}` the run of `program` and `args` reads `rm -rf /`. An array
-      keeps its order, the argv's, so it gets no such lines;
+      field's own object and for every object at any depth whose members are all strings, other
+      scalars or arrays of them (the shape an argv is given in). An object's keys say nothing of
+      which members a server runs, or in what order, so another member cannot quote the command
+      as a mention or move its last word: in `{"command":{"a":"echo","b":"\"","program":"rm",
+      "args":["-rf","/"],"c":"\""}}` the run of `program` and `args` reads `rm -rf /`, and so it
+      does with that object inside wrapper objects. In these lines a member longer than 96
+      characters gives its first and last 48. An array keeps its order, the argv's, so it gets no
+      such lines;
     - each string that needs quoting, on its own (`{"command":{"line":"cd r\nrm -rf /"}}` reads
       `cd r`, a line break, `rm -rf /`).
 
     Object keys are not read, and duplicate or blank texts are dropped. A field's first
     `MCP_MAX_FIELD_TEXTS` (16) texts are kept as they are; the rest follow one per line, with every
     quote character blanked so that no quoting exempts them, packed into texts of at most
-    `MCP_OVERFLOW_TEXT_LENGTH` (2,048) characters;
+    `MCP_OVERFLOW_TEXT_LENGTH` (2,048) characters. So the number of texts is not fixed: it grows
+    with the field's size. The texts hold up to about seven times the field's characters (an
+    object of many members, each in up to nine member lines), which for an input capped at 8,192
+    characters is up to about 50 texts per field. An engine that does not cap the input pays the
+    same in proportion;
   - a number, a boolean, null, or an empty string: nothing.
 - `MCP_COMMAND_FIELDS` adds the top-level fields that execute on a tool with other names for them, keyed by the
   tool segment of `mcp__<server>__<tool>` (the server segment is whatever a user named the server). For
@@ -580,7 +587,7 @@ issue description or a chat message, matches no command guardrail. A `content` c
 input. `block-hardcoded-secrets` is the one `content` guardrail, because a key leaks wherever it is
 written.
 
-Seven limits follow:
+Eight limits follow:
 
 1. **A command in a field with another name is not read.** An unmapped tool that runs a command from a
    field such as `code`, `input` or `args`, or a database tool with an unmapped name that keeps its
@@ -615,10 +622,18 @@ Seven limits follow:
    `rm -rf 'a\nb' /`), so only the guardrails that match the same quoted shell command match it.
 7. **Object keys are not read, and member runs are bounded.** A command kept as a key of an object in
    a command field (`{"command":{"rm -rf /":true}}`) is not read, and `{"cmd":{"rm":["-rf","/"]}}`
-   reads only `-rf /`. No MCP server is known to take a command that way. A command split over more
-   than four members of one object, or over the members of an object nested inside two other
-   objects of two or more members, gets no line of its own members, only the joins above; a server
-   runs the shape its schema names, which is shallower.
+   reads only `-rf /`. No MCP server is known to take a command that way. A command split over five
+   or more members of one object gets no line of its own members, only the joins above, so beside
+   a carrier and quotes it is read as the quoted mention:
+   `{"a":"echo","q1":"\"","p":"rm","f1":"-r","f2":"-f","dd":"--","t":"/","q2":"\""}` is held
+   for approval, not blocked. So is a command split over the members of an object that holds
+   another object beside them (only the field's own object and argv-shaped objects give member
+   lines), and a member line shortens a member longer than 96 characters to its two ends, which a
+   pattern that needs the middle of a long member then misses, as it would in a shell command of
+   that length.
+8. **An argv's items are read as a shell would read them.** A variable or a glob in an argv item is
+   left bare, so `["rm","-rf","$HOME/x"]` and `["rm","-rf","/tmp/*"]` are held although a process
+   runner passes them as they are, without expanding them. Its only effect is a false hold.
 
 File guardrails match by path on whichever file tool a client uses. No guardrail is shell-only by design; a
 guardrail that does not reach an MCP tool does so because its pattern, not its label, does not match the
