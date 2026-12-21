@@ -212,6 +212,22 @@ export const ddRmRfAbsolute: Rule = {
       }),
       mcp({ command: { a: "echo", b: "`", program: "rm", args: ["-rf", "/"], c: "`" } }),
       mcp({ command: { p: "echo", q: '"', program: "rm", flags: ["-rf"], target: "/", r: '"' } }),
+      // The same inside wrapper objects: an argv-shaped object gives member lines at any depth.
+      mcp({
+        command: {
+          x: { y: { a: "echo", q1: '"', program: "rm", args: ["-rf", "/"], q2: '"' }, z: "1" },
+          w: "1",
+        },
+      }),
+      mcp({
+        command: {
+          v: {
+            x: { y: { a: "echo", q1: '"', program: "rm", args: ["-rf", "/"], q2: '"' }, z: "1" },
+            w: "1",
+          },
+          u: "1",
+        },
+      }),
       // Past MCP_MAX_FIELD_TEXTS a field's other texts are still read, so padding hides nothing.
       mcp({ cmd: ["rm", "-rf", "/", ...Array.from({ length: 40 }, (_, i) => ` p${i}`)] }),
       mcp({

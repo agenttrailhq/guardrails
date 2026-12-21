@@ -47,6 +47,15 @@ export const wtResetHard: Rule = {
       mcp({ script: "git reset --hard HEAD~2" }),
       // A program and its args in an object, a carrier and lone quotes in other members.
       mcp({ command: { a: "echo", b: '"', program: "git", args: ["reset", "--hard"], c: '"' } }),
+      mcp({
+        command: {
+          x: {
+            y: { a: "echo", q1: '"', program: "git", args: ["reset", "--hard"], q2: '"' },
+            z: "1",
+          },
+          w: "1",
+        },
+      }),
       // A mapped tool: `MCP_COMMAND_FIELDS` names the field that runs it.
       mcp(
         { pid: 4242, input: "git reset --hard HEAD~2" },

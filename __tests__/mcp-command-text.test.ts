@@ -331,11 +331,27 @@ describe("mcpCommandTexts", () => {
         ],
       },
       {
-        name: "an object nested past the member depth gives no member lines",
+        name: "an argv-shaped object at any depth gives member lines, a wrapper does not",
         input: { command: { a: "x", b: { c: "y", d: { e: "rm", f: "-rf", g: "/" } } } },
         texts: [
           ["x y rm -rf /", "command"],
-          ["y rm -rf /", "command"],
+          ["rm -rf", "command"],
+          ["-rf /", "command"],
+          ["rm -rf /", "command"],
+        ],
+      },
+      {
+        name: "a long member gives a member line its first and last 48 characters",
+        input: { command: { a: "echo", b: '"', program: "rm", t: `/${"a".repeat(200)}/x.json` } },
+        texts: [
+          [`echo '"' rm /${"a".repeat(200)}/x.json`, "command"],
+          [`echo '"'`, "command"],
+          [`'"' rm`, "command"],
+          [`rm /${"a".repeat(47)} ${"a".repeat(41)}/x.json`, "command"],
+          [`echo '"' rm`, "command"],
+          [`'"' rm /${"a".repeat(47)} ${"a".repeat(41)}/x.json`, "command"],
+          [`echo '"' rm /${"a".repeat(47)} ${"a".repeat(41)}/x.json`, "command"],
+          ['"', "command"],
         ],
       },
       {
