@@ -10,6 +10,15 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.23](https://github.com/agenttrailhq/guardrails/compare/v0.2.22...v0.2.23) (2026-12-21)
+
+### Bug Fixes
+
+* end wt.protected-branch-push's remote word at a backslash or comma ([0131349](https://github.com/agenttrailhq/guardrails/commit/0131349b4b5dfad1dad4953feff1f9f2e7d326a0))
+* end wt.protected-branch-push's scans only where a command starts ([5c83f5a](https://github.com/agenttrailhq/guardrails/commit/5c83f5a8f8d524b554f4cb77b238a6a877709ef8))
+* keep wt.protected-branch-push's remote word whole ([f288953](https://github.com/agenttrailhq/guardrails/commit/f288953155931dfe0a8d834ebe9bfdfc87ace6aa))
+* read wt.protected-branch-push's remote word whole, path included ([7f6f736](https://github.com/agenttrailhq/guardrails/commit/7f6f7360a5f7ab27fbb3af6144aed0510bc33626))
+
 ## [0.2.22](https://github.com/agenttrailhq/guardrails/compare/v0.2.21...v0.2.22) (2026-12-20)
 
 ### Bug Fixes
