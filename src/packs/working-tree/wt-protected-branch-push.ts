@@ -28,12 +28,12 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const BLANK = shell ? r`(?:\s|\\\n)` : r`(?:\s|\\{1,3}[\nnrt])`;
   /** The blank just before a word. */
   const SP = shell ? r`\s` : r`(?:\s|\\[nrt])`;
-  /** One character of the command: not a separator; a backslash with the character it escapes. */
-  const CH = shell ? r`(?:[^|;&\n\\]|\\[\s\S])` : r`(?:[^|;&\n\\]|\\\\\\n|\\[^nr])`;
   /**
-   * The same, after the remote: a ` #` comment, and in JSON a `"` that ends the string value, end it.
-   * (`[^]` is any character, a newline included.)
+   * One character of the command: not a separator; a backslash with the character it escapes (`[^]`
+   * is any character, a newline included).
    */
+  const CH = shell ? r`(?:[^|;&\n\\]|\\[^])` : r`(?:[^|;&\n\\]|\\\\\\n|\\[^nr])`;
+  /** The same, after the remote: a ` #` comment, and in JSON a `"` that ends the string value, end it. */
   const CHC = shell
     ? r`(?:[^|;&\n\\#]|\\[^]|\S#)`
     : r`(?:[^|;&\n\\"#]|\\\\\\n|\\[^nr]|"(?![,}\]])|\S#)`;
@@ -41,20 +41,16 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const GIT_WORD = shell ? r`\bgit(?:\.exe)?` : r`(?:\b|\\[nrt])git`;
   const AFTER_GIT = r`\s\\"'`;
   /**
-   * Not where a `git` command could start: the same places a command's `git` matches, so a `git` that
-   * is part of a path (`~/git/app`) is not one. Every scan stops there, so two scans never cover the
-   * same text.
+   * Not where a `git` command could start, so every scan stops there: each place a command's `git`
+   * matches is one, and the scans that start at two `git`s never cover the same text. On a shell it
+   * is a `git` followed by a blank, a backslash, a quote or a dot (`git.exe`), so a `git` inside a
+   * word (`x.git,`, `~/git/app`, `HEAD:git,`) does not stop a scan; in JSON it is any `git` word,
+   * also one right after a serialized tab.
    */
-  const NOT_GIT = `(?!${GIT_WORD}[${AFTER_GIT}])`;
-  /**
-   * A cheaper stop for the same purpose: any `git` word (in JSON also one right after a serialized
-   * tab). It stops at more places than {@link NOT_GIT}, so it is used where a `git` in a path does
-   * not matter: after the remote, and on MCP between `git` and `push`.
-   */
-  const NOT_GIT_WORD = shell ? r`(?!\bgit\b)` : r`(?!(?<=\\t)git|\bgit\b)`;
+  const NOT_GIT = shell ? r`(?!\bgit[\s\\"'.])` : r`(?!(?<=\\t)git|\bgit\b)`;
   /** From `git` to `push`: global flags and their values, quoted or not, continuations included. */
   // `git stash push` is a different command.
-  const HEAD = `${GIT_WORD}(?![^${AFTER_GIT}]|\\s+stash\\b)(?:${shell ? NOT_GIT : NOT_GIT_WORD}(?!${SP}push\\b)${CH})*?${SP}push\\b`;
+  const HEAD = `${GIT_WORD}(?![^${AFTER_GIT}]|\\s+stash\\b)(?:${NOT_GIT}(?!${SP}push\\b)${CH})*?${SP}push\\b`;
   /**
    * Flags, then the first other word after `push`: the remote, never a destination. The word runs to
    * the next blank or separator, quotes, backslashes, commas and colons included (`C:\r\a.git`,
@@ -66,7 +62,7 @@ function patterns(kind: "shell" | "mcp"): string[] {
    */
   const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+(?:["'$]*\\{[^\\s,;&|]*(?=,)|(?!-)[^\\s;&|]+(?=\\\\?\\s))`;
   /** The rest of the command. */
-  const SEG = `(?:${NOT_GIT_WORD}${CHC})*?`;
+  const SEG = `(?:${NOT_GIT}${CHC})*?`;
   /** The character before a destination: a blank, a JSON `\t`, `:`, or a brace list's `{` or `,`. */
   const PRE = shell ? r`[\s:{,]` : r`(?:[\s:{,]|\\t)`;
   // On MCP a `release/` name is read without a `refs/heads/` prefix, to fit the length limit.
@@ -87,7 +83,7 @@ function patterns(kind: "shell" | "mcp"): string[] {
   // `--repo=<remote>` names the remote, so on a shell every argument may then be a destination.
   if (shell) {
     for (const name of BRANCHES) {
-      out.push(`${HEAD}(?=(?:${NOT_GIT_WORD}${CH})*?\\s--repo\\b)${SEG}${dest(name)}`);
+      out.push(`${HEAD}(?=(?:${NOT_GIT}${CH})*?\\s--repo\\b)${SEG}${dest(name)}`);
     }
   }
   out.push(`${HEAD}${SEG}\\s(?:--all|--branches|--mirror)\\b`);
@@ -219,6 +215,16 @@ export const wtProtectedBranchPush: Rule = {
       bash('git push ""{origin,main}'),
       bash("git push ''{origin,main}"),
       bash("git push {origin,x.git} main"),
+      // A `git` inside a word is not a second command, so the scan reads past it.
+      bash("git push {o,x.git,main}"),
+      bash("git push {o,HEAD:x.git,main}"),
+      bash("git push {o,a/git/b,main}"),
+      bash("git push {origin,HEAD:git,main}"),
+      bash("git push {o,x.git,HEAD:main}"),
+      bash("git push {o,x.git,main,dev}"),
+      bash("git push -u {origin,x.git,main}"),
+      bash("git push origin a/git/b main"),
+      bash("git push git@h:o/r --all"),
       pwsh("git push C:\\repo\\app.git main"),
       pwsh("git push C:\\repo\\app.git HEAD:main"),
       pwsh("git push D:\\work\\x.git release/1.2"),

@@ -221,9 +221,9 @@ describe("the generated message fixtures", () => {
     }
   });
 
-  it("total 1,328, through the chat tool unless a guardrail reads only other MCP tools", () => {
+  it("total 1,337, through the chat tool unless a guardrail reads only other MCP tools", () => {
     const all = RULES.flatMap(messages);
-    expect(all.length).toBe(1328);
+    expect(all.length).toBe(1337);
     const others = RULES.filter((rule) => messages(rule).some((f) => f.tool !== MESSAGE_TOOL));
     expect(others.map((rule) => rule.id)).toEqual(["dd.sql-unscoped-write"]);
     expect(messages(others[0]!).every((f) => f.tool === "mcp__chat__query")).toBe(true);
