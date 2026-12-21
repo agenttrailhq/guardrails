@@ -88,6 +88,8 @@ export const requireApprovalRmRf: Rule = {
       bash("rm -Rf /home/user/projects"),
       // A harmless second command field changes nothing: each field is read on its own.
       mcp({ command: 'rm "$F" /srv/data', cmd: "echo ok" }, "mcp__srv__run"),
+      // The same delete held in an object under an MCP command field.
+      mcp({ command: { line: 'rm "$F" /srv/data' } }, "mcp__srv__run"),
       bash("rm -fr src/generated"),
       bash("rm -rf $HOME/Projects/old-client"),
       pwsh("Remove-Item -Recurse -Force C:/projects/old"),

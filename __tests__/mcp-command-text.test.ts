@@ -8,7 +8,13 @@
  * different form from a whole one. The property test at the bottom checks that.
  */
 import { describe, expect, it } from "vitest";
-import { MCP_COMMAND_FIELDS, MCP_CUT_MARKER, mcpCommandText, mcpCommandTexts } from "../src/mcp.js";
+import {
+  MCP_COMMAND_FIELDS,
+  MCP_CUT_MARKER,
+  MCP_MAX_FIELD_TEXTS,
+  mcpCommandText,
+  mcpCommandTexts,
+} from "../src/mcp.js";
 
 const RUN = "mcp__server__run";
 const PG = "mcp__postgres__query";
@@ -71,12 +77,11 @@ describe("a whole input", () => {
     expect(mcpCommandText(RUN, json({ meta: { command: "rm -rf /" } }))).toBe(undefined);
   });
 
-  it("reads an array field whole, since it gives two texts (its argv and its JSON)", () => {
+  it("reads an array of two or more strings whole, since it gives several texts", () => {
     const argv = json({ command: ["rm", "-rf", "/"] });
     expect(mcpCommandText(RUN, argv)).toBe(argv);
-    expect(mcpCommandText(RUN, json({ command: { line: "rm -rf /" } }))).toBe(
-      '{"line":"rm -rf /"}',
-    );
+    // One string in an object gives one text: the string.
+    expect(mcpCommandText(RUN, json({ command: { line: "rm -rf /" } }))).toBe("rm -rf /");
   });
 
   it("decodes the value, so a line break is a real line break", () => {
@@ -261,47 +266,132 @@ describe("mcpCommandTexts", () => {
     const rows: readonly Row[] = [
       { name: "a string", input: { command: "rm -rf /" }, texts: [["rm -rf /", "command"]] },
       {
-        name: "an argv array: joined, then as JSON",
+        name: "an argv array: joined, then each item",
         input: { cmd: ["sh", "-c", "rm -rf /"] },
         texts: [
           ["sh -c rm -rf /", "cmd"],
-          ['["sh","-c","rm -rf /"]', "cmd"],
+          ["sh", "cmd"],
+          ["-c", "cmd"],
+          ["rm -rf /", "cmd"],
         ],
       },
       {
-        name: "an object: as JSON",
+        name: "an object holding one string: the string",
         input: { command: { line: "rm -rf /" } },
-        texts: [['{"line":"rm -rf /"}', "command"]],
+        texts: [["rm -rf /", "command"]],
       },
       {
-        name: "a mixed array: as JSON only",
+        name: "a line break inside an object's string: decoded",
+        input: { command: { line: "cd r\nrm -rf /" } },
+        texts: [["cd r\nrm -rf /", "command"]],
+      },
+      {
+        name: "an array inside an object: its items joined",
+        input: { command: { args: ["rm", "-rf", "/"] } },
+        texts: [
+          ["rm -rf /", "command"],
+          ["rm", "command"],
+          ["-rf", "command"],
+          ["/", "command"],
+        ],
+      },
+      {
+        name: "a program and its args: every string joined, then the array, then each",
+        input: { command: { program: "rm", args: ["-rf", "/"] } },
+        texts: [
+          ["rm -rf /", "command"],
+          ["-rf /", "command"],
+          ["rm", "command"],
+          ["-rf", "command"],
+          ["/", "command"],
+        ],
+      },
+      {
+        name: "a nested argv array",
+        input: { cmd: [["rm", "-rf", "/"]] },
+        texts: [
+          ["rm -rf /", "cmd"],
+          ["rm", "cmd"],
+          ["-rf", "cmd"],
+          ["/", "cmd"],
+        ],
+      },
+      {
+        name: "an argv array with a number or null: skipped in the join",
+        input: { cmd: ["rm", "-rf", "/", 1, null, true] },
+        texts: [
+          ["rm -rf /", "cmd"],
+          ["rm", "cmd"],
+          ["-rf", "cmd"],
+          ["/", "cmd"],
+        ],
+      },
+      {
+        name: "a mixed argv array with a line break",
+        input: { cmd: ["sh", "-c", "cd r\nrm -rf /", 0] },
+        texts: [
+          ["sh -c cd r\nrm -rf /", "cmd"],
+          ["sh", "cmd"],
+          ["-c", "cmd"],
+          ["cd r\nrm -rf /", "cmd"],
+        ],
+      },
+      {
+        name: "an object nested in an array: all strings, then the array's own, then each",
         input: { cmd: ["sh", 1, { run: "rm -rf /" }] },
-        texts: [['["sh",1,{"run":"rm -rf /"}]', "cmd"]],
+        texts: [
+          ["sh rm -rf /", "cmd"],
+          ["sh", "cmd"],
+          ["rm -rf /", "cmd"],
+        ],
+      },
+      {
+        name: "a quoted target in an object's string",
+        input: { command: { line: 'rm -rf "/srv"' } },
+        texts: [['rm -rf "/srv"', "command"]],
       },
       { name: "a number", input: { command: 42 }, texts: [] },
       { name: "a boolean", input: { command: true }, texts: [] },
       { name: "null", input: { command: null }, texts: [] },
       { name: "an empty array", input: { command: [] }, texts: [] },
       { name: "an empty object", input: { command: {} }, texts: [] },
+      { name: "an array of blank strings", input: { cmd: ["", " "] }, texts: [] },
+      { name: "object keys are not read", input: { command: { "rm -rf /": 1 } }, texts: [] },
       {
-        name: "an array of blank strings: as JSON only",
-        input: { cmd: ["", " "] },
-        texts: [['[""," "]', "cmd"]],
+        name: "a repeated string is read once",
+        input: { cmd: ["ls", "ls"] },
+        texts: [
+          ["ls ls", "cmd"],
+          ["ls", "cmd"],
+        ],
       },
       {
         name: "an array beside a string: both, in table order",
         input: { cmd: ["rm", "-rf", "/"], script: "ls" },
         texts: [
           ["rm -rf /", "cmd"],
-          ['["rm","-rf","/"]', "cmd"],
+          ["rm", "cmd"],
+          ["-rf", "cmd"],
+          ["/", "cmd"],
           ["ls", "script"],
         ],
       },
       {
         name: "an object in a mapped tool's field",
         input: { sql: { text: "DROP TABLE users" } },
-        texts: [['{"text":"DROP TABLE users"}', "sql"]],
+        texts: [["DROP TABLE users", "sql"]],
         tool: PG,
+      },
+      {
+        name: "run_process reads its argv array",
+        input: { argv: ["rm", "-rf", "/"] },
+        texts: [
+          ["rm -rf /", "argv"],
+          ["rm", "argv"],
+          ["-rf", "argv"],
+          ["/", "argv"],
+        ],
+        tool: "mcp__commands__run_process",
       },
       {
         name: "a structured argument that is not an executing field: nothing",
@@ -327,29 +417,45 @@ describe("mcpCommandTexts", () => {
     it("keeps the last of a repeated key, a scalar dropping the container before it", () => {
       expect(mcpCommandTexts(RUN, '{"command":{"line":"rm -rf /"},"command":5} x')).toEqual([]);
       expect(mcpCommandTexts(RUN, '{"command":5,"command":{"line":"ls"}} x')).toEqual([
-        field('{"line":"ls"}', "command"),
+        field("ls", "command"),
       ]);
       expect(mcpCommandTexts(RUN, '{"command":"ls","command":["a","b"]} x')).toEqual([
         field("a b", "command"),
-        field('["a","b"]', "command"),
+        field("a", "command"),
+        field("b", "command"),
       ]);
     });
 
-    it("gives the same JSON text whether the input parses or is scanned", () => {
-      const spaced = '{ "command" : { "line" : "rm -rf /" , "n" : [ 1 , 2 ] } }';
+    it("gives the same texts whether the input parses or is scanned", () => {
+      const spaced = '{ "command" : { "line" : "rm -rf /" , "n" : [ 1 , "x" ] } }';
       expect(mcpCommandTexts(RUN, spaced)).toEqual(mcpCommandTexts(RUN, `${spaced} x`));
       expect(mcpCommandTexts(RUN, spaced)).toEqual([
-        field('{"line":"rm -rf /","n":[1,2]}', "command"),
+        field("rm -rf / x", "command"),
+        field("x", "command"),
+        field("rm -rf /", "command"),
       ]);
     });
 
-    it("reads the whole input when a field nests too deep to serialize, parsed or scanned", () => {
-      const deep = `{"command":${"[".repeat(100_000)}${"]".repeat(100_000)}}`;
-      expect(mcpCommandTexts(RUN, deep)).toEqual([{ text: deep, whole: true }]);
-      expect(mcpCommandTexts(RUN, `${deep} x`)).toEqual([{ text: `${deep} x`, whole: true }]);
-      // The same nesting in a field that is not executing is never serialized.
-      const message = `{"blocks":${"[".repeat(100_000)}${"]".repeat(100_000)}}`;
+    it("reads nesting of any depth without recursion, parsed or scanned", () => {
+      const depth = 100_000;
+      const deep = `{"command":${"[".repeat(depth)}"rm -rf /"${"]".repeat(depth)}}`;
+      expect(mcpCommandTexts(RUN, deep)).toEqual([field("rm -rf /", "command")]);
+      expect(mcpCommandTexts(RUN, `${deep} x`)).toEqual([field("rm -rf /", "command")]);
+      const objects = `{"command":${'{"a":'.repeat(depth)}"ls"${"}".repeat(depth)}}`;
+      expect(mcpCommandTexts(RUN, objects)).toEqual([field("ls", "command")]);
+      // The same nesting in a field that is not executing is never walked.
+      const message = `{"blocks":${"[".repeat(depth)}${"]".repeat(depth)}}`;
       expect(mcpCommandTexts(SEND, message)).toEqual([]);
+    });
+
+    it(`reads the whole input when one field gives more than ${MCP_MAX_FIELD_TEXTS} texts`, () => {
+      const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`);
+      // n strings give n + 1 texts: the join, then each.
+      const most = json({ cmd: words(MCP_MAX_FIELD_TEXTS - 1) });
+      expect(mcpCommandTexts(RUN, most)).toHaveLength(MCP_MAX_FIELD_TEXTS);
+      const over = json({ cmd: words(MCP_MAX_FIELD_TEXTS) });
+      expect(mcpCommandTexts(RUN, over)).toEqual([{ text: over, whole: true }]);
+      expect(mcpCommandTexts(RUN, `${over} x`)).toEqual([{ text: `${over} x`, whole: true }]);
     });
 
     it("reads a container cut at the end as the whole input, as before", () => {
@@ -359,7 +465,7 @@ describe("mcpCommandTexts", () => {
 
     it("reads a mapped tool's container field instead of falling back to the whole input", () => {
       const input = '{"sql":{"text":"DROP TABLE users"}} x';
-      expect(mcpCommandTexts(PG, input)).toEqual([field('{"text":"DROP TABLE users"}', "sql")]);
+      expect(mcpCommandTexts(PG, input)).toEqual([field("DROP TABLE users", "sql")]);
       // A scalar is still not a field read, so the whole text is the one entry.
       expect(mcpCommandTexts(PG, '{"sql":5} x')).toEqual([{ text: '{"sql":5} x', whole: true }]);
     });
@@ -537,6 +643,17 @@ describe("linear time", () => {
     [
       "a long object in a command field, with junk after it",
       (n: number) => `{"command":{${'"k":"v",'.repeat(n / 8)}"z":1}} x`,
+      RUN,
+    ],
+    [
+      "a long array of distinct strings in a command field",
+      (n: number) =>
+        `{"command":[${Array.from({ length: n / 10 }, (_, i) => `"w${i}"`).join(",")}]}`,
+      RUN,
+    ],
+    [
+      "deep nesting around a string in a command field, with junk after it",
+      (n: number) => `{"command":${"[".repeat(n / 2)}"ls"${"]".repeat(n / 2)}} x`,
       RUN,
     ],
   ] as const)("%s grows linearly from 256 KiB to 4 MiB", (_name, build, tool) => {
