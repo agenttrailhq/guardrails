@@ -34,12 +34,15 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const CHC = shell
     ? r`(?:[^|;&\n\\#]|\\[\s\S]|\S#)`
     : r`(?:[^|;&\n\\"#]|\\\\\\n|\\[^nr]|"(?![,}\]])|\S#)`;
-  const GIT = shell ? r`\bgit(?:\.exe)?(?=[\s\\"'])` : r`(?:\b|\\[nrt])git(?=[\s\\"'])`;
+  /** The `git` word, and the character that must follow it. */
+  const GIT_WORD = shell ? r`\bgit(?:\.exe)?` : r`(?:\b|\\[nrt])git`;
+  const AFTER_GIT = r`[\s\\"']`;
+  const GIT = `${GIT_WORD}(?=${AFTER_GIT})`;
   /**
    * Not where a `git` command could start: the same places {@link GIT} matches, so a `git` that is part
    * of a path (`~/git/app`) is not one. Every scan stops there, so two scans never cover the same text.
    */
-  const NOT_GIT = `(?!${GIT})`;
+  const NOT_GIT = `(?!${GIT_WORD}${AFTER_GIT})`;
   /**
    * A cheaper stop for the same purpose: any `git` word (in JSON also one right after a serialized
    * tab). It stops at more places than {@link NOT_GIT}, so it is used where a `git` in a path does
@@ -51,11 +54,13 @@ function patterns(kind: "shell" | "mcp"): string[] {
   const HEAD = `${GIT}(?!\\s+stash\\b)(?:${shell ? NOT_GIT : NOT_GIT_WORD}(?!${SP}push\\b)${CH})*?${SP}push\\b`;
   /**
    * Flags, then the first other word after `push`: the remote, never a destination. The word runs to
-   * the next blank or separator, quotes included. The lookahead holds it to that whole word, so it
-   * is never split to find a destination inside it, and a match that fails does not retry at every
+   * the next blank or separator, quotes included, or to the first backslash or comma after its first
+   * character: a backslash-newline continuation ends the word, and a brace list's first item
+   * (`{origin,main}`) is the remote. The lookahead holds it to that whole length, so a destination is
+   * never read from inside it (`o:main` is one word), and a match that fails does not retry at every
    * shorter length.
    */
-  const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+(?!-)[^\\s;&|]+(?![^\\s;&|])`;
+  const REMOTE = `(?:\\s{1,200}-\\S{1,200})*${BLANK}+[^\\s;&|-][^\\s;&|\\\\,]*(?![^\\s;&|\\\\,])`;
   /** The rest of the command. */
   const SEG = `(?:${NOT_GIT_WORD}${CHC})*?`;
   /** The character before a destination: a blank, a JSON `\t`, `:`, or a brace list's `{` or `,`. */
@@ -63,10 +68,15 @@ function patterns(kind: "shell" | "mcp"): string[] {
   // On MCP a `release/` name is read without a `refs/heads/` prefix, to fit the length limit.
   const refs = (name: string) =>
     shell || !name.startsWith("release") ? "(?:refs/)?(?:heads/)?" : "";
-  const dest = (name: string) => `${PRE}${Q}${refs(name)}${name}${Q}${END}`;
+  const dest = (name: string, prefix = refs(name)) => `${PRE}${Q}${prefix}${name}${Q}${END}`;
   // On MCP the remote is not skipped, to fit the length limit.
   const push = shell ? `${HEAD}${REMOTE}${SEG}` : `${HEAD}${SEG}`;
-  const out = BRANCHES.map((name) => `${push}${dest(name)}`);
+  // On a shell a `release/` name takes two patterns, without and with `refs/`, to fit the length limit.
+  const out = BRANCHES.flatMap((name) =>
+    shell && name.startsWith("release")
+      ? [`${push}${dest(name, "(?:heads/)?")}`, `${push}${dest(name, "refs/(?:heads/)?")}`]
+      : [`${push}${dest(name)}`],
+  );
   // A lone `:` pushes every branch that exists on both sides; a wildcard refspec.
   out.push(`${push}\\s${Q}:${Q}(?=\\s|$|[;&|)]${shell ? "" : "|\\\\[nrt]"})`);
   out.push(`${push}\\s${Q}[\\w./-]{0,99}\\*`);
@@ -174,6 +184,24 @@ export const wtProtectedBranchPush: Rule = {
       bash("git add . && git commit -m wip && git push origin main"),
       bash("git push origin \\\n  main"),
       pwsh("git push origin main"),
+      // A brace list whose first item is the remote, and a continuation right after the remote.
+      bash("git push {origin,main}"),
+      bash("git push {o,'main'}"),
+      bash("git push {origin,HEAD:main}"),
+      bash("git push {origin,HEAD}:main"),
+      bash("git push -o x {origin,main}"),
+      mcp({ command: "git push {origin,main}" }),
+      bash("git push origin\\\n  main"),
+      bash("git push -u origin\\\n main"),
+      bash("git push origin\\\n HEAD:main"),
+      bash("git push origin\\\n :"),
+      bash("git push origin\\\n 'refs/heads/*'"),
+      bash("git push -o x\\\n origin main"),
+      bash("git push origin\\\n\tmain"),
+      mcp({ command: "git push origin\\\n main" }),
+      bash("git push origin heads/release/1.2"),
+      bash("git push origin HEAD:refs/heads/release/1.2"),
+      bash("git push origin HEAD:refs/release/1.2"),
       // Deleting a protected branch on the remote.
       bash("git push origin :main"),
       bash("git push origin --delete main"),
@@ -263,6 +291,8 @@ export const wtProtectedBranchPush: Rule = {
       // The remote is never read as a branch.
       bash("git push production feature/x"),
       bash("git push main feature/x"),
+      // One word, read by git as the repository.
+      bash("git push o{main"),
       bash('git push "origin" feature/x'),
       bash("git pull origin main"),
       bash("git fetch origin main"),
