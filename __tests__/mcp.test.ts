@@ -42,7 +42,7 @@ function commandText(fixture: Fixture): string | undefined {
 
 const GLOB = { dot: true, nocase: true };
 
-function positives(rule: Rule): MatchCondition[] {
+function positives(rule: Pick<Rule, "match">): MatchCondition[] {
   return [...(rule.match.any_of ?? []), ...(rule.match.all_of ?? [])];
 }
 
@@ -86,16 +86,31 @@ describe("MCP_GENERIC_COMMAND_FIELDS", () => {
   });
 });
 
+/** A condition's channel, as the engine resolves it. */
+const channelOf = (c: MatchCondition) =>
+  c.channel ?? (c.label?.toLowerCase().startsWith("mcp__") ? "content" : "command");
+const hasDetail = (c: MatchCondition) =>
+  c.detail_contains !== undefined || c.detail_matches !== undefined;
+
+/** Whether a guardrail has a positive condition that reads command text. */
+const readsCommand = (rule: Pick<Rule, "match">) =>
+  positives(rule).some((c) => hasDetail(c) && channelOf(c) === "command");
+
+/** The guardrails with a condition, positive or exemption, that reads content text. */
+const contentReaders = (rules: readonly Pick<Rule, "id" | "match">[]) =>
+  rules
+    .filter((rule) =>
+      [...positives(rule), ...(rule.match.none_of ?? [])].some(
+        (c) => hasDetail(c) && channelOf(c) === "content",
+      ),
+    )
+    .map((rule) => rule.id);
+
 describe("MCP block fixtures on command guardrails", () => {
   it("carry their command in a field the tables read", () => {
     const offenders: string[] = [];
     for (const rule of RULES) {
-      const readsCommand = positives(rule).some(
-        (c) =>
-          (c.detail_contains !== undefined || c.detail_matches !== undefined) &&
-          c.channel !== "content",
-      );
-      if (!readsCommand) continue;
+      if (!readsCommand(rule)) continue;
       for (const fixture of rule.fixtures.block.filter(isMcpFixture)) {
         if (commandText(fixture) === undefined) {
           offenders.push(
@@ -117,11 +132,6 @@ describe("MCP block fixtures on command guardrails", () => {
   });
 });
 
-/** A condition's channel, as the engine resolves it. */
-const channelOf = (c: MatchCondition) =>
-  c.channel ?? (c.label?.toLowerCase().startsWith("mcp__") ? "content" : "command");
-const hasDetail = (c: MatchCondition) =>
-  c.detail_contains !== undefined || c.detail_matches !== undefined;
 const admitsMcp = (c: MatchCondition) => c.label === undefined || c.label.includes("mcp__");
 
 describe("none_of exemptions", () => {
@@ -166,14 +176,34 @@ describe("none_of exemption labels", () => {
 });
 
 describe("the content channel", () => {
-  it("is carried only by block-hardcoded-secrets, on every positive condition", () => {
-    const tagged = RULES.filter((rule) =>
-      [...positives(rule), ...(rule.match.none_of ?? [])].some((c) => c.channel === "content"),
-    ).map((rule) => rule.id);
-    expect(tagged).toEqual(["block-hardcoded-secrets"]);
+  it("is carried only by block-hardcoded-secrets, on every condition with a detail matcher", () => {
+    expect(contentReaders(RULES)).toEqual(["block-hardcoded-secrets"]);
     const secrets = RULES.find((rule) => rule.id === "block-hardcoded-secrets")!;
-    expect(positives(secrets).every((c) => c.channel === "content")).toBe(true);
-    expect(secrets.match.none_of?.every((c) => c.channel === "content")).toBe(true);
+    const detailed = [...positives(secrets), ...(secrets.match.none_of ?? [])].filter(hasDetail);
+    expect(detailed.length).toBeGreaterThan(0);
+    expect(detailed.filter((c) => channelOf(c) !== "content")).toEqual([]);
+  });
+
+  it("the check BITES: an mcp__ label with no channel reads content by default", () => {
+    // It has no `channel` field, so comparing that field alone would call it a command reader.
+    const condition: MatchCondition = {
+      kind: "execute_tool",
+      label: "mcp__x__*",
+      detail_contains: ["secret"],
+    };
+    const rule = { id: "synthetic", match: { any_of: [condition] } };
+    expect(channelOf(condition)).toBe("content");
+    expect(contentReaders([rule])).toEqual(["synthetic"]);
+    expect(readsCommand(rule)).toBe(false);
+    // An explicit channel wins over the label, and any other label defaults to command.
+    expect(
+      contentReaders([{ id: "c", match: { any_of: [{ ...condition, channel: "command" }] } }]),
+    ).toEqual([]);
+    expect(
+      readsCommand({
+        match: { any_of: [{ kind: "execute_tool", label: "Bash", detail_contains: ["x"] }] },
+      }),
+    ).toBe(true);
   });
 
   it("block-hardcoded-secrets proves a key in MCP prose with no command field", () => {
