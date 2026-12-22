@@ -10,6 +10,12 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.25](https://github.com/agenttrailhq/guardrails/compare/v0.2.24...v0.2.25) (2026-12-22)
+
+### Features
+
+* hold edits to Grok Build's settings and hook files ([1a87dfd](https://github.com/agenttrailhq/guardrails/commit/1a87dfd5c56f9d46f0bff6242197e2b80fca8120))
+
 ## [0.2.24](https://github.com/agenttrailhq/guardrails/compare/v0.2.23...v0.2.24) (2026-12-21)
 
 ### Bug Fixes
