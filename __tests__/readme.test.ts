@@ -10,7 +10,15 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { getRule, OWASP_IDS, PACKS, type Pack, RULES, RULES_BY_PACK } from "../src/index.js";
+import {
+  getRule,
+  OWASP_IDS,
+  PACKS,
+  type Pack,
+  parseRule,
+  RULES,
+  RULES_BY_PACK,
+} from "../src/index.js";
 
 const README = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
 
@@ -89,5 +97,15 @@ describe("the README's OWASP table", () => {
     for (const id of notAddressed)
       expect(cited.has(id as (typeof OWASP_IDS)[number]), id).toBe(false);
     expect([...cited, ...notAddressed].sort()).toEqual([...OWASP_IDS].sort());
+  });
+});
+
+describe("the README's hold-by-name rule", () => {
+  it("is a valid guardrail that is not in the corpus", () => {
+    const section = README.slice(README.indexOf("### Hold an MCP tool by name"));
+    const json = section.match(/```json\n([\s\S]*?)```/)?.[1];
+    const rule = JSON.parse(json ?? "null") as { id: string };
+    expect(parseRule(rule)).toMatchObject({ success: true });
+    expect(getRule(rule.id)).toBeUndefined();
   });
 });
