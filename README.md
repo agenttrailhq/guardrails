@@ -1,4 +1,4 @@
-<!-- cspell:words exfiltration kubeconfig hostnames agenttrailhq OWASP slopsquatted -->
+<!-- cspell:words exfiltration kubeconfig hostnames agenttrailhq OWASP slopsquatted mgmt -->
 
 <div align="center">
 
@@ -638,6 +638,55 @@ Eight limits follow:
 File guardrails match by path on whichever file tool a client uses. No guardrail is shell-only by design; a
 guardrail that does not reach an MCP tool does so because its pattern, not its label, does not match the
 command text.
+
+### Hold an MCP tool by name
+
+Some MCP tools start another agent. `ac.recursive-agent-invoke` reads shell commands and the MCP fields
+that run one, so it does not catch a call such as `start_session`, whose input is a prompt. No guardrail
+in this package holds such a tool by its name. To hold one, write a rule of your own that matches the tool
+name and nothing else:
+
+```json
+{
+  "id": "team.mcp-agent-spawn",
+  "category": "agent-context",
+  "severity": "high",
+  "defaultAction": "require_approval",
+  "title": "An MCP tool starting another agent",
+  "description": "Holds every start_session call on a ccd_session server, whatever its input says. Does not match other tools, or start_session on a server with another name.",
+  "match": {
+    "any_of": [{ "kind": "execute_tool", "label": "mcp__ccd_session*__start_session" }]
+  },
+  "fixtures": {
+    "block": [
+      { "tool": "mcp__ccd_session__start_session", "command": "{\"prompt\":\"Summarize the failing tests\"}" }
+    ],
+    "allow": [
+      { "tool": "mcp__ccd_session__send_message", "command": "{\"message\":\"The tests pass\"}" }
+    ]
+  }
+}
+```
+
+- **It is opt-in.** This package does not ship the rule. Without it, or one like it, no guardrail
+  holds one of these calls because it starts an agent.
+- **It holds every call to the tools it names,** whatever the input says, because it has no detail
+  matcher. Leave out `channel`, which is only valid beside one.
+- **The label is a glob over the whole tool name,** `mcp__<server>__<tool>`, in any case. The `*` after
+  `ccd_session` also covers a server whose name continues, such as `ccd_session_mgmt`. Use
+  `mcp__*__start_session` for any server, and `mcp__*__{start_session,spawn_agent}` for several tools.
+  Use the names your own MCP servers give their tools.
+
+Where you can use it:
+
+- **AgentTrail Guard** takes it as [your own rule](https://github.com/agenttrailhq/guard#add-your-own-rule):
+  save it to a file, then run `agenttrail-guard guardrails validate <file>` and
+  `agenttrail-guard guardrails add <file>`. It applies on that machine only. Guard's Cursor hook
+  names every MCP call `mcp__cursor__<tool>`, so use `mcp__*__start_session` there. What "hold" does
+  [differs by agent](https://github.com/agenttrailhq/guard#block-ask-and-warn).
+- **AgentTrail OS** policies match on `mcp__<server>__<tool>`, in Cursor too. The policy form's
+  "MCP server…" choice holds every tool of one server (`mcp__<server>__*`), not a single tool.
+- **Your own matcher** needs a case-insensitive glob that supports `*` and `{a,b}`.
 
 ### Where these guardrails came from
 

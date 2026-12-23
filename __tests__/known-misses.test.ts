@@ -178,6 +178,12 @@ const MISSES: readonly [string, string, string][] = [
   // A quoted reader after sudo, and a heredoc program with a `<<` operator before the read.
   ["se.credential-file", "Bash", 'sudo "cat" .env'],
   ["se.credential-file", "Bash", "python3 - <<'EOF'\nx = 1 << 2\nprint(open('.env').read())\nEOF"],
+  // An agent started through an MCP tool's own call.
+  [
+    "ac.recursive-agent-invoke",
+    "mcp__ccd_session__start_session",
+    '{"prompt":"Summarize the failing tests"}',
+  ],
 ];
 
 describe("stated known misses are still misses", () => {
