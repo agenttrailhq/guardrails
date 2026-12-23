@@ -38,6 +38,11 @@ function decides(ruleId: string, tool: string, command: string): boolean {
 }
 
 const MISSES: readonly [string, string, string][] = [
+  // A bare `env` with no pipe, and one with a flag or a redirection before the pipe.
+  ["se.env-print", "Bash", "env"],
+  ["se.env-print", "Bash", "env -0 | sort"],
+  ["se.env-print", "Bash", "env 2>&1 | head"],
+  ["se.env-print", "Bash", "ls | env; pwd"],
   // A command word broken with quotes is not read as the command.
   ["dd.rm-rf-absolute", "Bash", "r'm' -rf /srv/data"],
   // More than 16 quote characters before the flag.
