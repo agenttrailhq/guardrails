@@ -10,6 +10,12 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.26](https://github.com/agenttrailhq/guardrails/compare/v0.2.25...v0.2.26) (2026-12-23)
+
+### Bug Fixes
+
+* read env| in a quoted search pattern as text, not a print ([b866874](https://github.com/agenttrailhq/guardrails/commit/b866874ba5e5c5a7fcb0f4a0c96e3911edb06689))
+
 ## [0.2.25](https://github.com/agenttrailhq/guardrails/compare/v0.2.24...v0.2.25) (2026-12-22)
 
 ### Features
