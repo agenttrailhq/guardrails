@@ -144,6 +144,8 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     "dd.sql-unscoped-write",
     // The remote word after `git push`, which the scan for a destination starts after.
     "wt.protected-branch-push",
+    // `env |` reads the whole command, quote by quote, before it matches.
+    "se.env-print",
   ];
   const patterns = RULES.filter((rule) => SCANNING_RULES.includes(rule.id)).flatMap((rule) =>
     [...(rule.match.any_of ?? []), ...(rule.match.none_of ?? [])].flatMap(
@@ -219,6 +221,11 @@ describe("argument-scanning patterns stay fast on long commands", () => {
     `psql ${repeat("update x set", 700)}`.slice(0, 8192),
     `psql -c "delete from x ${repeat("a", 4000)}"`,
     `psql ${repeat("update a b", 800)}`.slice(0, 8192),
+    // Quoted search patterns that hold `env|`, closed and unclosed, and bare `env` words.
+    `x | grep ${repeat("'env|a'", 1000)}`.slice(0, 8192),
+    `${repeat("x | grep 'env|a'", 500)} '`.slice(-8192),
+    `${repeat("env", 2000)}`,
+    `x | grep ${repeat('"env|a', 1100)}`.slice(0, 8192),
   ];
 
   it("finds the patterns it times", () => {
