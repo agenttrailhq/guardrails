@@ -34,8 +34,8 @@ A guardrail may carry an optional `owasp` field: the ids of the OWASP risks it a
 validate a guardrail that carries `owasp` with 0.2.3 or later, or with a guard built on it.
 
 Before writing a new guardrail, paste the command into the
-[online checker](https://www.agenttrail.sh/guardrails#check) to see whether a guardrail already
-catches it.
+[online checker](https://www.agenttrail.sh/guardrails#check) to see whether a guardrail in the
+packs already catches it.
 
 ## Write a guardrail with your coding agent
 
@@ -113,6 +113,12 @@ Then update what the tests pin:
 - its id and OWASP ids in `OWASP_TAGS` in `__tests__/corpus.test.ts`;
 - the totals and the pack's row in `README.md`, and the pack's row in the
   [OWASP coverage](README.md#owasp-coverage) table if it cites an id that row does not list yet.
+
+A guardrail that would interrupt ordinary work if it were on for everyone goes in `src/opt-in/`
+instead, listed in `src/opt-in/index.ts`. It keeps its pack's prefix and `category`, but is in no
+pack's list or count. Add its id to the opt-in tests in `__tests__/registry.test.ts` and
+`__tests__/corpus.test.ts`, and a row to
+[Opt-in guardrails](README.md#opt-in-guardrails).
 
 ### 4. Write good examples
 

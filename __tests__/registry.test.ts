@@ -14,7 +14,16 @@
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { getRule, isPack, PACKS, RULES, RULES_BY_PACK, rulesForPack } from "../src/index.js";
+import {
+  getRule,
+  isPack,
+  OPT_IN_RULES,
+  PACKS,
+  RULES,
+  RULES_BY_PACK,
+  rulesForPack,
+} from "../src/index.js";
+import * as rulesEntry from "../src/rules.js";
 
 const PACKS_DIR = fileURLToPath(new URL("../src/packs", import.meta.url));
 
@@ -100,5 +109,34 @@ describe("lookup helpers", () => {
 
   it("getRule finds every rule in the corpus by its id", () => {
     for (const rule of RULES) expect(getRule(rule.id)).toBe(rule);
+  });
+});
+
+describe("the opt-in guardrails", () => {
+  it("are exactly these", () => {
+    expect(OPT_IN_RULES.map((rule) => rule.id)).toEqual(["ac.mcp-agent-session"]);
+  });
+
+  it("are the same list on both entry points", () => {
+    expect(rulesEntry.OPT_IN_RULES).toBe(OPT_IN_RULES);
+  });
+
+  it("each have a real pack as their category", () => {
+    for (const rule of OPT_IN_RULES) expect(isPack(rule.category), rule.id).toBe(true);
+  });
+
+  it("are in none of the lists or lookups that hold the default guardrails", () => {
+    const optInIds = new Set(OPT_IN_RULES.map((rule) => rule.id));
+    const found = [...RULES, ...PACKS.flatMap((pack) => rulesForPack(pack))].filter((rule) =>
+      optInIds.has(rule.id),
+    );
+    expect(found).toEqual([]);
+    for (const id of optInIds) expect(getRule(id), id).toBeUndefined();
+  });
+
+  it("say in their description that they are off", () => {
+    for (const rule of OPT_IN_RULES) {
+      expect(rule.description, rule.id).toMatch(/^Off unless you turn it on\./);
+    }
   });
 });

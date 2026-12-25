@@ -17,7 +17,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { hasNestedUnboundedQuantifier, RULES } from "../src/index.js";
+import { hasNestedUnboundedQuantifier, OPT_IN_RULES, RULES } from "../src/index.js";
 
 describe("rejects nested unbounded quantifiers (star height >= 2)", () => {
   it.each([
@@ -258,7 +258,7 @@ describe("argument-scanning patterns stay fast on long commands", () => {
  * run one owner, so each one stays fast on a 50,000-character run of newlines or blanks.
  */
 describe("every pattern is linear on a long run of whitespace", () => {
-  const compiled = RULES.flatMap((rule) =>
+  const compiled = [...RULES, ...OPT_IN_RULES].flatMap((rule) =>
     [...(rule.match.any_of ?? []), ...(rule.match.all_of ?? []), ...(rule.match.none_of ?? [])]
       .flatMap((c) => c.detail_matches ?? [])
       .map((source) => ({ id: rule.id, re: new RegExp(source, "i") })),

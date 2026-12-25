@@ -8,12 +8,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { mcpCommandTexts, PACKS, RULES, RULES_BY_PACK } from "../src/index.js";
+import { mcpCommandTexts, OPT_IN_RULES, PACKS, RULES, RULES_BY_PACK } from "../src/index.js";
+
+/** Both lists: the default catalog and the opt-in guardrails. */
+const ALL_RULES = [...RULES, ...OPT_IN_RULES];
 
 describe("rule ids", () => {
-  it("are unique across the whole corpus", () => {
+  it("are unique across the default and opt-in lists together", () => {
     const seen = new Map<string, number>();
-    for (const rule of RULES) seen.set(rule.id, (seen.get(rule.id) ?? 0) + 1);
+    for (const rule of ALL_RULES) seen.set(rule.id, (seen.get(rule.id) ?? 0) + 1);
     const duplicates = [...seen.entries()].filter(([, count]) => count > 1).map(([id]) => id);
     expect(duplicates).toEqual([]);
   });
@@ -29,7 +32,7 @@ describe("rule ids", () => {
 describe("rule predicates", () => {
   it("are unique — two rules matching identically is one rule with two names", () => {
     const seen = new Map<string, string[]>();
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       const key = JSON.stringify(rule.match);
       seen.set(key, [...(seen.get(key) ?? []), rule.id]);
     }
@@ -129,8 +132,8 @@ describe("no two rules are near-duplicates", () => {
 
   it("no pair matches every one of the other's block fixtures", () => {
     const collisions: string[] = [];
-    for (const a of RULES) {
-      for (const b of RULES) {
+    for (const a of ALL_RULES) {
+      for (const b of ALL_RULES) {
         if (a.id >= b.id) continue;
         const aCoversB = b.fixtures.block.every((f) => roughlyMatches(a.match, f));
         const bCoversA = a.fixtures.block.every((f) => roughlyMatches(b.match, f));
