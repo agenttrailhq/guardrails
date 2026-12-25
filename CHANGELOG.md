@@ -10,6 +10,12 @@ version is below `1.0.0`, a **breaking change bumps the minor** and anything els
 For this package, breaking means a removed guardrail, a renamed guardrail id, or a default
 action made stricter; adding a guardrail or a pack is a feature.
 
+## [0.2.27](https://github.com/agenttrailhq/guardrails/compare/v0.2.26...v0.2.27) (2026-12-25)
+
+### Features
+
+* add an opt-in guardrail for MCP agent-session tools ([da6ed52](https://github.com/agenttrailhq/guardrails/commit/da6ed529fb9d6f2fbae780e0e2d4a52ef45a6f8f))
+
 ## [0.2.26](https://github.com/agenttrailhq/guardrails/compare/v0.2.25...v0.2.26) (2026-12-23)
 
 ### Bug Fixes
