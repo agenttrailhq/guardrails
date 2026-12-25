@@ -4,7 +4,8 @@
  * Guardrails only: no evaluator, and no dependency besides zod (see `schema.ts`).
  * `agenttrail-guard` bundles this catalog and evaluates it locally.
  *
- * Every guardrail sits in one of the eleven packs and ships at least one `block`
+ * Every guardrail in `RULES` sits in one of the eleven packs. `OPT_IN_RULES` holds the ones that
+ * are off unless a consumer turns them on. Every guardrail in either list ships at least one `block`
  * fixture (must match) and one `allow` fixture (must not match).
  *
  * ── Two entry points, and the difference matters ─────────────────────────────

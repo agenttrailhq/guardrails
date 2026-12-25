@@ -30,6 +30,7 @@ Plain data you can read, test, and change. Enforced in **Claude Code**, **Cursor
 
 [80 guardrails](https://www.agenttrail.sh/guardrails), grouped into 11 packs. Apache-2.0. Published
 as `@agenttrail/guardrails` and enforced by [AgentTrail Guard](https://github.com/agenttrailhq/guard).
+[Opt-in guardrails](#opt-in-guardrails) ship here too, and are off unless you turn them on.
 
 ![A Claude Code session: asked to split a name column and push the schema, the agent edits the Prisma schema and seed, then runs npx prisma db push --force-reset to wipe the database. AgentTrail Guard blocks it with the guardrail dd.accept-data-loss, and the agent stops](.github/assets/guard-blocks-force-reset.gif)
 
@@ -186,9 +187,37 @@ protection, which they never asked to turn off and would not know they had.
 Pack names appear in user config files, so renaming one is a breaking change, not a tidy-up.
 
 Each pack name links to its source folder: one TypeScript file per guardrail, so you can read any guardrail
-end to end. Every guardrail, with its full description and tested examples, is also in the
+end to end. Every guardrail in the packs, with its full description and tested examples, is also in the
 [guardrail library](https://www.agenttrail.sh/guardrails) on the AgentTrail website, where you
 can paste a command to see which guardrails match it.
+
+### Opt-in guardrails
+
+An opt-in guardrail is off unless the tool that applies these guardrails turns it on. Opt-in guardrails
+are in a separate export, `OPT_IN_RULES`. They are not in `RULES` or in the pack counts above, and
+`getRule` and `rulesForPack` do not return them.
+
+| Guardrail | Action when on | What it holds |
+|---|---|---|
+| [`ac.mcp-agent-session`](src/opt-in/ac-mcp-agent-session.ts) | `require_approval` | Every call to three session tools of Claude Code in the Claude desktop app, which start or propose another agent session, hand work to one, or message one: `mcp__ccd_session__start_session`, `mcp__ccd_session__hand_off_to_session` and `mcp__ccd_session_mgmt__send_message`. |
+
+- **It holds every call to those tools,** ordinary messages between sessions included. It matches the
+  tool's name and never reads the input.
+- **It matches those three names only.** It does not catch the same tool on a server with another name,
+  or a call from a hook that names every MCP server `cursor`, as Guard's Cursor hook does.
+- **It does not catch an agent's built-in tools** that start or message another agent, because they are
+  not MCP tools.
+- **Guard has no switch for it yet.** In Guard, add a rule of your own that names the tools you want
+  held: see [Hold an MCP tool by name](#hold-an-mcp-tool-by-name).
+
+In your own code, add it to the list you apply:
+
+```ts
+import { OPT_IN_RULES, RULES } from "@agenttrail/guardrails/guardrails";
+
+const agentSession = OPT_IN_RULES.filter((rule) => rule.id === "ac.mcp-agent-session");
+const applied = [...RULES, ...agentSession];
+```
 
 ## OWASP coverage
 
@@ -415,7 +444,8 @@ Guardrail ids and pack names end up in people's config files, so they are treate
 - **A pack name never changes** either, for the same reason: a renamed pack silently
   re-enables a pack someone had turned off.
 - **A new guardrail or pack is a feature.** Guard turns every pack on unless you turned it off, so a
-  guardrail added in a release you install starts enforcing with no step of your own.
+  guardrail added in a release you install starts enforcing with no step of your own. An
+  [opt-in guardrail](#opt-in-guardrails) is the exception: it is outside the packs and stays off.
 
 Releases are cut automatically from [Conventional Commits](https://www.conventionalcommits.org/).
 Before 1.0, a breaking change ships as a minor release and a new guardrail as a patch release, so
@@ -433,7 +463,7 @@ sanitized example, so the guardrail can learn the near-miss.
 
 **Why didn't a guardrail fire on my command?** Start with the guardrail's `description`: it lists what the
 guardrail misses. Then check [what these guardrails deliberately do not catch](#what-these-guardrails-deliberately-do-not-catch).
-To test a command against every guardrail, paste it into the [online checker](https://www.agenttrail.sh/guardrails#check).
+To test a command against every guardrail in the packs, paste it into the [online checker](https://www.agenttrail.sh/guardrails#check).
 
 **Why is `secret-exposure` mostly `warn`?** Reading a secret is a normal part of a normal day.
 Refusing every `.env` read would be turned off within a week. Moving a secret off the machine is
@@ -458,7 +488,7 @@ import { parseRule } from "@agenttrail/guardrails";                  // guardrai
 ```
 
 The exports keep their original names (`RULES`, `getRule`, `parseRule`, `defineRule`, `Rule`); each
-entry is a guardrail.
+entry is a guardrail. `OPT_IN_RULES`, on both, holds the [opt-in guardrails](#opt-in-guardrails).
 
 Use the first when you want to *apply* guardrails, and the second when you want to *validate* one you are
 writing.
@@ -642,9 +672,9 @@ command text.
 ### Hold an MCP tool by name
 
 Some MCP tools start another agent. `ac.recursive-agent-invoke` reads shell commands and the MCP fields
-that run one, so it does not catch a call such as `start_session`, whose input is a prompt. No guardrail
-in this package holds such a tool by its name. To hold one, write a rule of your own that matches the tool
-name and nothing else:
+that run one, so it does not catch a call such as `start_session`, whose input is a prompt. The opt-in
+[`ac.mcp-agent-session`](#opt-in-guardrails) holds three such tools by name. For any other tool, or in
+Guard, write a rule of your own that matches the tool name and nothing else:
 
 ```json
 {
@@ -668,7 +698,7 @@ name and nothing else:
 }
 ```
 
-- **It is opt-in.** This package does not ship the rule. Without it, or one like it, no guardrail
+- **It is yours to add.** This package does not ship this rule. No guardrail that is on by default
   holds one of these calls because it starts an agent.
 - **It holds every call to the tools it names,** whatever the input says, because it has no detail
   matcher. Leave out `channel`, which is only valid beside one.

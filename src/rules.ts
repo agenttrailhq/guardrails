@@ -10,10 +10,10 @@
  *
  * The package ROOT cannot satisfy that: `index.ts` re-exports `./schema.js`, which
  * value-imports zod. So the guard imports `@agenttrail/guardrails/guardrails` — this
- * file — whose whole import graph is `./packs.js`, `./exemptions.js`, `./fixtures.js`,
- * `./labels.js`, `./mcp.js` and `./owasp.js` (all six plain data) plus a TYPE-only
- * reference to `./schema.js`, which esbuild erases. Everyone else keeps using the
- * root and gets the schema with it.
+ * file — whose import graph is the guardrails in `./packs/` and `./opt-in/`, `./packs.js`,
+ * `./exemptions.js`, `./fixtures.js`, `./labels.js`, `./mcp.js`, `./owasp.js` and `./stamp.js`
+ * (all zod-free) plus a TYPE-only reference to `./schema.js`, which esbuild erases. Everyone
+ * else keeps using the root and gets the schema with it.
  *
  * A cold import of the package root, validating every guardrail through `defineRule`,
  * takes about twice as long as an empty Node process. The subpath avoids that on
@@ -32,6 +32,7 @@
 import { inMessage, MESSAGE_TOOL } from "./fixtures.js";
 import { labelAdmits, labelAlternatives } from "./labels.js";
 import { MCP_CUT_MARKER } from "./mcp.js";
+import { rules as optIn } from "./opt-in/index.js";
 import { rules as agentContext } from "./packs/agent-context/index.js";
 import { rules as destructiveData } from "./packs/destructive-data/index.js";
 import { rules as exfiltration } from "./packs/exfiltration/index.js";
@@ -167,19 +168,26 @@ export const RULES_BY_PACK: Record<Pack, readonly Rule[]> = {
 };
 
 /**
- * The whole catalog, in pack order.
+ * Every guardrail that is on by default, in pack order. The opt-in ones are in {@link OPT_IN_RULES}.
  *
  * Built from `PACKS` rather than by concatenating the imports, so the order is
  * the declared one and a pack cannot be omitted by a missed line.
  */
 export const RULES: readonly Rule[] = PACKS.flatMap((pack) => RULES_BY_PACK[pack]);
 
-/** Look up one guardrail by id. `undefined` when nothing matches. */
+/**
+ * Guardrails that are off unless a consumer turns them on. None is in {@link RULES}, in a pack's
+ * list, or found by {@link getRule}, so a consumer that reads only those never applies one. Ids are
+ * unique across both lists.
+ */
+export const OPT_IN_RULES: readonly Rule[] = withMessages(optIn);
+
+/** Look up one guardrail in {@link RULES} by id. `undefined` when nothing matches. */
 export function getRule(id: string): Rule | undefined {
   return RULES.find((rule) => rule.id === id);
 }
 
-/** Every guardrail in one pack, in authored order. */
+/** Every guardrail in one pack, in authored order. Opt-in guardrails are not included. */
 export function rulesForPack(pack: Pack): readonly Rule[] {
   return RULES_BY_PACK[pack];
 }

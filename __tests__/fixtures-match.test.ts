@@ -1,4 +1,4 @@
-// cspell:words nocase
+// cspell:words mgmt nocase
 /**
  * Every guardrail's own fixtures, run through its `match`.
  *
@@ -23,10 +23,15 @@ import {
   MCP_COMMAND_FIELDS,
   MCP_CUT_MARKER,
   MCP_GENERIC_COMMAND_FIELDS,
+  mcp,
   mcpCommandTexts,
+  OPT_IN_RULES,
   RULES,
   type Rule,
 } from "../src/index.js";
+
+/** Both lists: the default catalog and the opt-in guardrails. */
+const ALL_RULES = [...RULES, ...OPT_IN_RULES];
 
 const GLOB = { dot: true, nocase: true };
 
@@ -123,10 +128,72 @@ function ruleMatches(rule: Rule, fixture: Fixture): boolean {
 }
 
 describe("every guardrail's fixtures, through its match", () => {
-  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+  it.each(ALL_RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
     const missed = rule.fixtures.block.filter((fixture) => !ruleMatches(rule, fixture));
     const caught = rule.fixtures.allow.filter((fixture) => ruleMatches(rule, fixture));
     expect({ missed, caught }).toEqual({ missed: [], caught: [] });
+  });
+});
+
+describe("ac.mcp-agent-session", () => {
+  const rule = OPT_IN_RULES.find((r) => r.id === "ac.mcp-agent-session") as Rule;
+  const HELD = [
+    "mcp__ccd_session__start_session",
+    "mcp__ccd_session__hand_off_to_session",
+    "mcp__ccd_session_mgmt__send_message",
+  ];
+  const HARMLESS = [{}, { message: "The tests pass" }, { prompt: "Summarize the failing tests" }];
+  const QUOTING = { body: 'Do not run claude -p "fix it"', prompt: "claude -p x" };
+
+  it("asks for approval", () => {
+    expect(rule.defaultAction).toBe("require_approval");
+  });
+
+  it("names exactly the three tools it holds", () => {
+    expect(rule.match).toEqual({
+      any_of: HELD.map((label) => ({ kind: "execute_tool", label })),
+    });
+  });
+
+  it.each(HELD)("holds every call to %s, whatever its input", (tool) => {
+    for (const input of [...HARMLESS, QUOTING]) {
+      expect(ruleMatches(rule, mcp(input, tool)), JSON.stringify(input)).toBe(true);
+    }
+  });
+
+  it.each(HELD)("does not hold a name close to %s", (tool) => {
+    const [, server, name] = tool.split("__") as [string, string, string];
+    const near = [
+      `${tool}s`,
+      `${tool}__x`,
+      `x${tool}`,
+      `mcp__${server}2__${name}`,
+      `mcp__x_${server}__${name}`,
+      `mcp__${server}__x_${name}`,
+      `mcp__cursor__${name}`,
+      name,
+    ];
+    expect(near.filter((other) => ruleMatches(rule, mcp(QUOTING, other)))).toEqual([]);
+  });
+
+  it.each([
+    "mcp__linear__create_comment",
+    "mcp__linear__create_issue",
+    "mcp__ccd_turn__update_plan",
+    "mcp__ccd_session__move_to_cloud",
+    "mcp__ccd_session_mgmt__list_sessions",
+    "mcp__chat__send_message",
+  ])("does not hold %s, whose input quotes an agent command", (tool) => {
+    expect(ruleMatches(rule, mcp(QUOTING, tool))).toBe(false);
+  });
+
+  it("is off by default: no guardrail in RULES holds these calls", () => {
+    const calls = [
+      ...rule.fixtures.block,
+      ...HELD.flatMap((tool) => [...HARMLESS, QUOTING].map((input) => mcp(input, tool))),
+    ];
+    const held = RULES.filter((r) => calls.some((call) => ruleMatches(r, call))).map((r) => r.id);
+    expect(held).toEqual([]);
   });
 });
 
@@ -180,7 +247,7 @@ function heldVariants(
 }
 
 describe("every guardrail's MCP block fixtures, with the command held in an array or object", () => {
-  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+  it.each(ALL_RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
     const missed = rule.fixtures.block.flatMap((fixture) =>
       heldVariants(fixture)
         .filter((variant) => !ruleMatches(rule, variant.fixture))
@@ -196,7 +263,7 @@ describe("every guardrail's MCP block fixtures, with the command held in an arra
 });
 
 describe("every guardrail's MCP allow fixtures, with the command held in an array or object", () => {
-  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+  it.each(ALL_RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
     const held = rule.fixtures.allow.flatMap((fixture) =>
       heldVariants(fixture)
         .filter((variant) => ruleMatches(rule, variant.fixture))
@@ -244,7 +311,7 @@ function splitVariants(fixture: Fixture): { name: string; command: string }[] {
 }
 
 describe("every guardrail's shell block fixtures, split into an MCP argv or object", () => {
-  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+  it.each(ALL_RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
     const missed = rule.fixtures.block
       .filter((fixture) => ruleMatches(rule, fixture))
       .flatMap((fixture) =>
@@ -268,7 +335,7 @@ describe("every guardrail's shell block fixtures, split into an MCP argv or obje
  */
 describe("every guardrail's MCP block fixtures, past the per-field cap", () => {
   const pad = Array.from({ length: 40 }, (_, i) => `p ${i}`);
-  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
+  it.each(ALL_RULES.map((rule) => [rule.id, rule] as const))("%s", (_id, rule) => {
     const missed = rule.fixtures.block.flatMap((fixture) => {
       if (!("command" in fixture) || !isMcp(toCall(fixture))) return [];
       if (fixture.command.includes(MCP_CUT_MARKER)) return [];

@@ -21,6 +21,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type Action,
+  OPT_IN_RULES,
   PACKS,
   type Pack,
   parseRule,
@@ -28,6 +29,9 @@ import {
   RULES_BY_PACK,
   type Rule,
 } from "../src/index.js";
+
+/** Both lists: the default catalog and the opt-in guardrails. */
+const ALL_RULES = [...RULES, ...OPT_IN_RULES];
 
 /** Every condition in a rule's match, across all three groups. */
 function conditionsOf(rule: Rule) {
@@ -78,7 +82,7 @@ describe("the corpus is 80 rules across eleven packs", () => {
 });
 
 describe("every rule is schema-valid", () => {
-  it.each(RULES.map((rule) => [rule.id, rule] as const))("%s parses", (_id, rule) => {
+  it.each(ALL_RULES.map((rule) => [rule.id, rule] as const))("%s parses", (_id, rule) => {
     const result = parseRule(rule);
     expect(result.success ? null : result.error.message).toBeNull();
   });
@@ -148,7 +152,8 @@ describe("rule ids", () => {
       exfiltration: "ex",
     };
     for (const pack of PACKS) {
-      for (const rule of RULES_BY_PACK[pack]) {
+      const optIn = OPT_IN_RULES.filter((rule) => rule.category === pack);
+      for (const rule of [...RULES_BY_PACK[pack], ...optIn]) {
         if (FLAT_IDS.includes(rule.id)) continue;
         expect(rule.id, `${rule.id} in ${pack}`).toMatch(
           new RegExp(`^${prefix[pack]}\\.[a-z0-9-]+$`),
@@ -218,7 +223,7 @@ describe("a block- id denies, unless it is a named exception", () => {
 describe("no rule can be silently dead", () => {
   it("never uses a single-element brace alternation in a label", () => {
     const offenders: string[] = [];
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       for (const condition of conditionsOf(rule)) {
         const label = condition.label;
         if (label !== undefined && /\{[^,{}]*\}/.test(label)) {
@@ -251,7 +256,7 @@ describe("no rule can be silently dead", () => {
  * GOOD, only that the author was made to write one down.
  */
 describe("detail_contains is justified in the rule's own description", () => {
-  const users = RULES.filter((rule) =>
+  const users = ALL_RULES.filter((rule) =>
     conditionsOf(rule).some((condition) => condition.detail_contains !== undefined),
   );
 
@@ -272,7 +277,7 @@ describe("detail_contains is justified in the rule's own description", () => {
 
 describe("every description carries its honest coverage limits", () => {
   it.each(
-    RULES.map((rule) => [rule.id, rule] as const),
+    ALL_RULES.map((rule) => [rule.id, rule] as const),
   )("%s is substantial and names something it does not catch", (_id, rule) => {
     // 120 chars is not a quality bar; it is the length below which a
     // description cannot both say what a rule does and what it misses.
@@ -283,7 +288,7 @@ describe("every description carries its honest coverage limits", () => {
   });
 
   it("every rule has a title that is not just its id", () => {
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       expect(rule.title.length, rule.id).toBeGreaterThan(10);
       expect(rule.title).not.toBe(rule.id);
     }
@@ -294,7 +299,7 @@ describe("fixtures", () => {
   it("ships both directions for every rule, well past the 156 floor", () => {
     const block = RULES.reduce((n, rule) => n + rule.fixtures.block.length, 0);
     const allow = RULES.reduce((n, rule) => n + rule.fixtures.allow.length, 0);
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       expect(rule.fixtures.block.length, rule.id).toBeGreaterThan(0);
       expect(rule.fixtures.allow.length, rule.id).toBeGreaterThan(0);
     }
@@ -311,12 +316,21 @@ describe("fixtures", () => {
    * rule is quiet, but because there is no `file_path` to match against. The
    * fixture then reads as proof of quietness while proving nothing at all, which
    * is worse than having no fixture. So every fixture must be on the same channel
-   * as at least one of its rule's positive conditions.
+   * as at least one of its rule's positive conditions. A rule whose every positive condition has
+   * neither a detail matcher nor a file glob reads the tool name alone, which every fixture has.
    */
   it("puts every fixture on a channel its rule can actually read", () => {
     const offenders: string[] = [];
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       const positives = [...(rule.match.any_of ?? []), ...(rule.match.all_of ?? [])];
+      const readsNameOnly = positives.every(
+        (c) =>
+          c.label !== undefined &&
+          c.file_glob === undefined &&
+          c.detail_contains === undefined &&
+          c.detail_matches === undefined,
+      );
+      if (readsNameOnly) continue;
       const readsFiles = positives.some((c) => c.file_glob !== undefined);
       const readsCommands = positives.some(
         (c) => c.detail_contains !== undefined || c.detail_matches !== undefined,
@@ -461,15 +475,22 @@ const OWASP_TAGS: Record<string, readonly string[]> = {
   "wt.stash-drop": ["ASI02", "LLM03"],
 };
 
+/** The same pin for the opt-in guardrails. */
+const OPT_IN_OWASP_TAGS: Record<string, readonly string[]> = {
+  "ac.mcp-agent-session": ["LLM03"],
+};
+
 describe("every rule's OWASP ids", () => {
   it("every shipped rule cites at least one OWASP risk", () => {
-    const untagged = RULES.filter((rule) => (rule.owasp ?? []).length === 0).map((r) => r.id);
+    const untagged = ALL_RULES.filter((rule) => (rule.owasp ?? []).length === 0).map((r) => r.id);
     expect(untagged).toEqual([]);
   });
 
   it("match the pinned table exactly", () => {
     const actual = Object.fromEntries(RULES.map((rule) => [rule.id, rule.owasp ?? []]));
     expect(actual).toEqual(OWASP_TAGS);
+    const optIn = Object.fromEntries(OPT_IN_RULES.map((rule) => [rule.id, rule.owasp ?? []]));
+    expect(optIn).toEqual(OPT_IN_OWASP_TAGS);
   });
 
   it("the pin BITES: removing one tag from a copy is a mismatch", () => {

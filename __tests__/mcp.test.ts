@@ -21,11 +21,15 @@ import {
   MESSAGE_TOOL,
   mcp,
   mcpCommandText,
+  OPT_IN_RULES,
   RULES,
   type Rule,
   SHELL_AND_MCP,
 } from "../src/index.js";
 import { labelAdmits } from "../src/labels.js";
+
+/** Both lists: the default catalog and the opt-in guardrails. */
+const ALL_RULES = [...RULES, ...OPT_IN_RULES];
 
 /** The tool segment of `mcp__<server>__<tool>`, or `undefined` for a tool that is not MCP. */
 function toolSegment(tool: string): string | undefined {
@@ -109,7 +113,7 @@ const contentReaders = (rules: readonly Pick<Rule, "id" | "match">[]) =>
 describe("MCP block fixtures on command guardrails", () => {
   it("carry their command in a field the tables read", () => {
     const offenders: string[] = [];
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       if (!readsCommand(rule)) continue;
       for (const fixture of rule.fixtures.block.filter(isMcpFixture)) {
         if (commandText(fixture) === undefined) {
@@ -139,7 +143,7 @@ describe("none_of exemptions", () => {
     // A narrower exemption lets one field exempt another: a `grep` in a `cmd` field must not
     // exempt a key in a message the positive condition reads from the whole input.
     const offenders: string[] = [];
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       const read = new Set(
         positives(rule)
           .filter((c) => hasDetail(c) && admitsMcp(c))
@@ -160,7 +164,7 @@ describe("none_of exemption labels", () => {
   it("admit MCP tools wherever they admit Bash and the guardrail's own conditions admit MCP", () => {
     // An exemption pinned to the shell leaves the same command held on MCP and allowed in Bash.
     const offenders: string[] = [];
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       const armsAdmitMcp = positives(rule).some(
         (c) => hasDetail(c) && channelOf(c) === "command" && labelAdmits(c.label, MESSAGE_TOOL),
       );
@@ -177,7 +181,7 @@ describe("none_of exemption labels", () => {
 
 describe("the content channel", () => {
   it("is carried only by block-hardcoded-secrets, on every condition with a detail matcher", () => {
-    expect(contentReaders(RULES)).toEqual(["block-hardcoded-secrets"]);
+    expect(contentReaders(ALL_RULES)).toEqual(["block-hardcoded-secrets"]);
     const secrets = RULES.find((rule) => rule.id === "block-hardcoded-secrets")!;
     const detailed = [...positives(secrets), ...(secrets.match.none_of ?? [])].filter(hasDetail);
     expect(detailed.length).toBeGreaterThan(0);
@@ -261,7 +265,7 @@ describe("the generated message fixtures", () => {
 
   it("each pass a label that reads command text, so mcpCommandText decides them", () => {
     const offenders: string[] = [];
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       const reading = positives(rule).filter((c) => hasDetail(c) && channelOf(c) === "command");
       for (const fixture of messages(rule)) {
         const admitted = reading.some(
@@ -275,7 +279,7 @@ describe("the generated message fixtures", () => {
 
   it("pick their tool with a label match that agrees with picomatch on every label here", () => {
     const labels = new Set(
-      RULES.flatMap((rule) =>
+      ALL_RULES.flatMap((rule) =>
         [...positives(rule), ...(rule.match.none_of ?? [])].flatMap((c) =>
           c.label === undefined ? [] : [c.label],
         ),
@@ -285,6 +289,7 @@ describe("the generated message fixtures", () => {
       MESSAGE_TOOL,
       "mcp__chat__query",
       "mcp__pg__execute_sql",
+      "mcp__ccd_session__start_session",
       "MCP__X__RUN_SQL",
       "Bash",
       "bash",
@@ -303,7 +308,7 @@ describe("the generated message fixtures", () => {
   });
 
   it("carry no command text, so they prove the split and nothing else", () => {
-    for (const rule of RULES) {
+    for (const rule of ALL_RULES) {
       for (const fixture of messages(rule)) expect(commandText(fixture), rule.id).toBeUndefined();
     }
   });

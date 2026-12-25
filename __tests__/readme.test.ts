@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   getRule,
+  OPT_IN_RULES,
   OWASP_IDS,
   PACKS,
   type Pack,
@@ -106,6 +107,29 @@ describe("the README's hold-by-name rule", () => {
     const json = section.match(/```json\n([\s\S]*?)```/)?.[1];
     const rule = JSON.parse(json ?? "null") as { id: string };
     expect(parseRule(rule)).toMatchObject({ success: true });
-    expect(getRule(rule.id)).toBeUndefined();
+    expect([...RULES, ...OPT_IN_RULES].map((r) => r.id)).not.toContain(rule.id);
+  });
+});
+
+describe("the README's opt-in section", () => {
+  const start = README.indexOf("### Opt-in guardrails");
+  const section = README.slice(start, README.indexOf("\n## ", start));
+
+  it("lists exactly the opt-in guardrails, each with its default action", () => {
+    const rows = [...section.matchAll(/^\| \[`([^`]+)`\]\([^)]+\) \| `([a-z_]+)` \|/gm)];
+    expect(rows.map(([, id, action]) => [id, action])).toEqual(
+      OPT_IN_RULES.map((rule) => [rule.id, rule.defaultAction]),
+    );
+  });
+
+  it("names exactly the tools they hold", () => {
+    const labels = OPT_IN_RULES.flatMap((rule) => (rule.match.any_of ?? []).map((c) => c.label));
+    const named = [...section.matchAll(/`(mcp__[^`]+)`/g)].map(([, tool]) => tool);
+    expect(named.sort()).toEqual(labels.sort());
+  });
+
+  it("uses a real id in its code sample", () => {
+    const id = section.match(/rule\.id === "([^"]+)"/)?.[1];
+    expect(OPT_IN_RULES.map((rule) => rule.id)).toContain(id);
   });
 });
